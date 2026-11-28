@@ -173,6 +173,20 @@ void IG_PlanTick(bot_state_t *bs)
 {
 	int c = bs->client, hs;
 	vec3_t eye, hp;
+	static int ltg_last[MAX_CLIENTS], ltg_flag[MAX_CLIENTS];
+
+	/* ig_ltglog 1: each change of the bot's long-term goal type (LTG_* in
+	 * ai_main.h: 0 none/items, 1 help, 2 accompany, 3 defend, 4 get flag,
+	 * 5 rush base, 6 return flag, 7 camp, 9 patrol, 10 item, 11 kill) and of
+	 * whether it carries a flag, to see roles flip-flop (CTF-PLAN.md) */
+	if (c >= 0 && c < MAX_CLIENTS && trap_Cvar_VariableIntegerValue("ig_ltglog")) {
+		int carry = BotCTFCarryingFlag(bs);
+		if (bs->ltgtype != ltg_last[c] || carry != ltg_flag[c])
+			BotAI_Print(PRT_MESSAGE, "igltg %d t %.1f from %d to %d flag %d at %.0f %.0f %.0f node %s\n", c, FloatTime(), ltg_last[c], bs->ltgtype,
+						carry, bs->origin[0], bs->origin[1], bs->origin[2], igp_node[c]);
+		ltg_last[c] = bs->ltgtype;
+		ltg_flag[c] = carry;
+	}
 
 	if (c >= 0 && c < MAX_CLIENTS && igp_state[c].chkn > igp_state[c].chkdone &&
 		FloatTime() - igp_state[c].chk0 >= 0.5f * (igp_state[c].chkdone + 1) - 0.025f) {
