@@ -82,6 +82,8 @@ int IG_RandomGoalArea(int areanum, int travelflags, int *goalareanum, vec3_t goa
 	byte *reached;
 	float total;
 
+	/* the bot's area of the map before, on its first think after a map change */
+	if (areanum <= 0 || areanum >= aasworld.numareas) return 0;
 	if (!AAS_AreaReachability(areanum)) return 0;
 	if (igr_numareas != aasworld.numareas || Q_stricmp(igr_map, aasworld.mapname)) IGR_Build();
 	if (!igr_n) return 0;

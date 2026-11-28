@@ -1483,6 +1483,7 @@ static int Q2BotLoadMap(char *mapname, int nummodelindexes, char *modelindex[],
 
     if (mapname) {
         Q_strncpyz(q2_cached_mapname, mapname, sizeof(q2_cached_mapname));
+        BotResetItemModelIndices();	// IG: relink items from this map's model table
 
         /* the Q3 AI's game state starts over with the map (ai_q2_shim.c) */
         Q2Shim_Reset();

@@ -688,6 +688,20 @@ void BotInitLevelItems(void)
 // modelindex[i] is the model path string for server modelindex i
 // (e.g., modelindex[5] = "models/weapons/g_rocket/tris.md2").
 //===========================================================================
+// IG: a new map's model numbers are not the old map's: forget the links, so
+// BotLinkItemModelIndicesFromTable links every item again from this map's
+// table. Without it the first map's numbers stayed ("already set") and the
+// bots misread items after every map change -- in CTF the flags too (27914,
+// 2026-11-29: "0 linked" on the second map, bots idle until goals timed out).
+void BotResetItemModelIndices(void)
+{
+	int i;
+
+	if (!itemconfig) return;
+	for (i = 0; i < itemconfig->numiteminfo; i++)
+		itemconfig->iteminfo[i].modelindex = 0;
+}
+
 void BotLinkItemModelIndicesFromTable(int nummodelindexes, char *modelindex[])
 {
 	int i, idx, linked = 0, tried = 0, table_count = 0;
