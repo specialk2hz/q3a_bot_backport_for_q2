@@ -153,6 +153,29 @@ static struct {
 
 static char  igp_node[MAX_CLIENTS][24];
 static float igp_lastplan[MAX_CLIENTS];
+static float igpf_until[MAX_CLIENTS];	/* pad flights in fights (IG_PlanPadFightFlight) */
+static float igpc_since[MAX_CLIENTS];	/* IG-48 climbs: the stretch's start */
+
+/* A new map: the brain's clock (FloatTime) starts again, and a time kept from
+ * the map before lies in the future. `decided` did the damage -- "decided this
+ * think already" held for the whole next map, so the planner replayed one old
+ * decision and its bots barely strafe-jumped after the first map change
+ * (27914, 2026-11-29: q2ctf1 12.7% of the time over 400 u/s, the maps after it
+ * 0.2-2.3%). The other planner times go with it. ai_ig_sling.c's own state has
+ * had this guard all along. */
+static void IGX_NewMapCheck(int c)
+{
+	float now = FloatTime();
+
+	if (igp_state[c].decided > now + 1 || igp_state[c].viewset > now + 1 || igp_state[c].steered > now + 1 ||
+		igp_state[c].firetime > now + 1 || igp_state[c].goaltime > now + 1 || igp_state[c].flicktime > now + 1 ||
+		igp_state[c].chk0 > now + 1 || igp_lastplan[c] > now + 1) {
+		Com_Memset(&igp_state[c], 0, sizeof(igp_state[c]));
+		igp_lastplan[c] = 0;
+		igpf_until[c] = 0;
+		igpc_since[c] = 0;
+	}
+}
 
 /* From BotRecordNodeSwitch: the AI node the bot is in now. */
 void IG_PlanNode(int c, const char *node)
@@ -174,6 +197,8 @@ void IG_PlanTick(bot_state_t *bs)
 	int c = bs->client, hs;
 	vec3_t eye, hp;
 	static int ltg_last[MAX_CLIENTS], ltg_flag[MAX_CLIENTS];
+
+	if (c >= 0 && c < MAX_CLIENTS) IGX_NewMapCheck(c);
 
 	/* ig_ltglog 1: each change of the bot's long-term goal type (LTG_* in
 	 * ai_main.h: 0 none/items, 1 help, 2 accompany, 3 defend, 4 get flag,
@@ -359,7 +384,6 @@ static void IGX_JumpKeep(igx_t *x)
  * stands down while the planner notes it (IG_PlanClimbOwns); after
  * ig_planclimbgive (3) s on one climb without firing, it is the stock's. */
 static int igpc_rn[MAX_CLIENTS], igpc_fired[MAX_CLIENTS];
-static float igpc_since[MAX_CLIENTS];
 static void IGX_FindClimb(igx_t *x, const vec3_t org)
 {
 	int c = x->bs->client, k, ar, tt, rn;
@@ -1052,6 +1076,7 @@ int IG_Plan(bot_state_t *bs, bot_goal_t *goal, bot_moveresult_t *mr)
 	igpm_t pm;
 	igin_t in;
 
+	if (c >= 0 && c < MAX_CLIENTS) IGX_NewMapCheck(c);
 	if (!IG_PlanOn() || c < 0 || c >= MAX_CLIENTS || BotIsDead(bs) || !goal || !goal->areanum) return 0;
 	/* on a ladder the ladder travel climbs (it faces the ladder, ig_ladder): the
 	 * planner took the bot for airborne and air-strafed it, the view swinging
@@ -1818,7 +1843,6 @@ static int IGX_FightFlight(bot_state_t *bs)
  * elsewhere is thrown off its route, and the route's own air control then
  * steered at its goal, not the pad's landing -- the misses that remained. */
 static vec3_t igpf_end[MAX_CLIENTS];
-static float igpf_until[MAX_CLIENTS];
 int BotAirControl(vec3_t origin, vec3_t velocity, vec3_t goal, vec3_t dir, float *speed);
 
 int IG_PlanPadFightActive(int c)
