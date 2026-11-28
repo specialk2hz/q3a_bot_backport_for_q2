@@ -14,6 +14,8 @@ int IG_OwnHook(const vec3_t eye, float speed, vec3_t hookpos);
 int IG_GrappleState(const vec3_t origin, const vec3_t viewoffset, const vec3_t anchor);
 void IG_AdjustGrappleCosts(void);
 int IG_HighGround(int max, int *areas, vec3_t *points);
+/* Q2 ladders (ig_ladder): the view facing the ladder; 1 = press back (going down, still on the top) */
+int IG_LadderView(const vec3_t origin, const vec3_t viewangles, const vec3_t start, const vec3_t end, vec3_t view);
 int IG_HookNear(const vec3_t point, float radius, vec3_t hookpos);
 void IG_GrappleTravelNote(int client);
 void IG_NoteHookFire(int client);

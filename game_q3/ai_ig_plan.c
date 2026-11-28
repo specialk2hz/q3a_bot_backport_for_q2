@@ -43,6 +43,7 @@ int AAS_AreaRouteToGoalArea(int areanum, vec3_t origin, int goalareanum, int tra
 void AAS_ReachabilityFromNum(int num, struct aas_reachability_s *reach);
 int AAS_AreaTravelTimeToGoalArea(int areanum, vec3_t origin, int goalareanum, int travelflags);
 int AAS_PointAreaNum(vec3_t point);
+int AAS_AreaLadder(int areanum);	/* be_aas_reach.c */
 int AAS_PointContents(vec3_t point);
 float LibVarValue(const char *var_name, const char *value);
 void EA_IGMove(int client, vec3_t dir, float speed, int jump, int crouch);
@@ -1038,6 +1039,25 @@ int IG_Plan(bot_state_t *bs, bot_goal_t *goal, bot_moveresult_t *mr)
 	igin_t in;
 
 	if (!IG_PlanOn() || c < 0 || c >= MAX_CLIENTS || BotIsDead(bs) || !goal || !goal->areanum) return 0;
+	/* on a ladder the ladder travel climbs (it faces the ladder, ig_ladder): the
+	 * planner took the bot for airborne and air-strafed it, the view swinging
+	 * left and right up q2ctf1's ladders (ig_planladder 0 = as before) */
+	if (LibVarValue("ig_planladder", "1")) {
+		vec3_t o; int la;
+		VectorCopy(bs->cur_ps.origin, o);
+		la = AAS_PointAreaNum(o);
+		if (la > 0 && AAS_AreaLadder(la)) return 0;
+		/* ...and lining up for one: the route's next step a ladder starting near */
+		if (la > 0) {
+			int tt2, rn2;
+			aas_reachability_t lr;
+			if (AAS_AreaRouteToGoalArea(la, o, goal->areanum, bs->tfl, &tt2, &rn2) && rn2) {
+				AAS_ReachabilityFromNum(rn2, &lr);
+				if ((lr.traveltype & TRAVELTYPE_MASK) == TRAVEL_LADDER && Distance(o, lr.start) < LibVarValue("ig_planladderdist", "200"))
+					return 0;
+			}
+		}
+	}
 	igp_lastplan[c] = FloatTime();
 	if (FloatTime() - igp_state[c].decided < 0.001f) {		/* decided this think already: the same again */
 		if (igp_state[c].setmove) EA_IGMove(c, igp_state[c].wish, 400, igp_state[c].jump, 0);

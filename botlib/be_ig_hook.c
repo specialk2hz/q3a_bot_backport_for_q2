@@ -1660,3 +1660,41 @@ void IG_PadReachAtLoad(void)
 	if (added) IG_BlockedResize();
 	if (pads) botimport.Print(PRT_MESSAGE, "ig: %d pad routes added from %d straight-up pads (%d floors in another cluster)\n", added, pads, skipped);
 }
+
+/* Q2 ladders (ig_ladder, game cvar ig_botladder): Quake II climbs a ladder
+ * only while the player FACES it -- PM_CheckSpecialMovement looks for
+ * CONTENTS_LADDER one unit ahead along the flat yaw -- and on it the forward
+ * key climbs at 200 with the pitch 15+ up, down with it 15+ down. The stock
+ * view aimed at the route's end with its height tripled: under the ladder
+ * nearly straight up, where the yaw is noise, so the bots faced anywhere and
+ * fell off (q2ctf1: pitch -89, yaw wandering 60-180 deg).
+ * Up: face along the route (into the ladder), 45 up, forward.
+ * Down: face back at the ladder (against the route), 45 down; from the top
+ * that means stepping BACKWARD off the edge onto it -- forward would walk
+ * back onto the ledge -- so press back until past the edge, then forward.
+ * Returns 1 when the bot should press back. */
+int IG_LadderView(const vec3_t origin, const vec3_t viewangles, const vec3_t start, const vec3_t end, vec3_t view)
+{
+	vec3_t h, d;
+	float len, up = end[2] - start[2];
+	int back = 0;
+
+	VectorSubtract(end, start, h);
+	h[2] = 0;
+	len = VectorNormalize(h);
+	view[ROLL] = 0;
+	view[PITCH] = up >= 0 ? -45 : 45;
+	if (len < 1) {	/* a straight-up route: keep the yaw the bot has */
+		view[YAW] = viewangles[YAW];
+		return 0;
+	}
+	if (up < 0) {
+		/* still short of the edge along the route out: step back */
+		VectorSubtract(end, origin, d);
+		d[2] = 0;
+		if (DotProduct(d, h) > 16 && origin[2] > end[2] + 48) back = 1;
+		VectorNegate(h, h);
+	}
+	view[YAW] = atan2(h[1], h[0]) * 180 / M_PI;
+	return back;
+}
