@@ -86,6 +86,9 @@ typedef struct {
 	float	falldmg;	/* the fall damage its simulation takes */
 	float	pen;		/* its penalties: hook price, walls, the floor pull, falls (s) */
 	int		holdland;	/* a grapple-down: held through the landing, let go once down (Billy's three, 2026-11-29) */
+	float	simtime;	/* ig_plandebug 7: its flown time, */
+	int		endtt;		/* the route's time from its end, */
+	vec3_t	endorg;		/* and where it ends */
 } igopt_t;
 
 typedef struct {
@@ -795,6 +798,32 @@ static float IGX_StockDropDamage(igx_t *x)
 	}
 }
 
+/* Ladders with a hook (ig_planladderpen, Billy 2026-11-29: bypass q2ctf1's ladders with the hook):
+ * the navigation prices a ladder at its climbing speed -- 1.5 s for the shaft out of the
+ * water -- where the stock climb took 3 s or more, lining up, stepping off, turning; the hook
+ * straight up did it in 1.9. The route on from a point climbs or descends a ladder within
+ * ig_planladderdist2 (400) units: priced ig_planladderpen (1) s more. */
+static float IGX_LadderPen(igx_t *x, const vec3_t org, int area)
+{
+	vec3_t o;
+	int k, tt, rn;
+	float path = 0, maxd = LibVarValue("ig_planladderdist2", "400");
+	aas_reachability_t r;
+
+	if (!LibVarValue("bot_grapple", "0") || area <= 0) return 0;	/* (not the area itself: a ladder's areas reach over its top) */
+	VectorCopy(org, o);
+	for (k = 0; k < 4 && area > 0 && area != x->goalarea && path < maxd; k++) {
+		if (!AAS_AreaRouteToGoalArea(area, o, x->goalarea, x->tfl, &tt, &rn) || !rn) break;
+		AAS_ReachabilityFromNum(rn, &r);
+		path += Distance(o, r.start);
+		if ((r.traveltype & TRAVELTYPE_MASK) == TRAVEL_LADDER) return path < maxd ? LibVarValue("ig_planladderpen", "1") : 0;
+		path += Distance(r.start, r.end);
+		VectorCopy(r.end, o);
+		area = r.areanum;
+	}
+	return 0;
+}
+
 static void IGX_Simulate(igx_t *x, igopt_t *o)
 {
 	igpm_t pm;
@@ -933,6 +962,9 @@ static void IGX_Simulate(igx_t *x, igopt_t *o)
 	VectorSet(vh, pm.vel[0], pm.vel[1], 0);
 	if (!IGX_RouteDir(x, end, area, route)) VectorCopy(lastroute, route);
 	along = DotProduct(vh, route);
+	wallpen += IGX_LadderPen(x, end, area);	/* a ladder still ahead */
+	o->pen = wallpen;
+	o->simtime = pm.time; o->endtt = tt; VectorCopy(end, o->endorg);
 	o->cost = pm.time + tt * 0.01f - PLAN_SPEEDBONUS * (along > 330 ? (along - 330) / 300 : 0) + wallpen;	/* what speed is left, if the coast ran out */
 	/* flow: speed kept is worth something beyond the route time -- harder
 	 * to hit, the next slingshot's start (Billy holds 860-930 u/s through
@@ -1248,6 +1280,36 @@ static int IGX_RouteAnchors(igx_t *x, int add)
 		IGX_AnchorTry(x, ang[PITCH], ang[YAW], 120, IGA_ROUTE);
 		if (x->numanchors > before && Distance(x->anchors[before], bs->eye) < dist - 48) x->numanchors = before;	/* bites short of it */
 	}
+	/* under water, a fan of hooks round the way ahead (ig_planwaterfan, Billy 2026-11-29: the
+	 * hook heavily used through q2ctf1's pipes; he was on it 9 s of his 12 under water, re-firing
+	 * about once a second): the route's points behind a bend are seldom in sight from inside a
+	 * pipe, so only the stock swim was left. Aimed at the next route points and 30 degrees round
+	 * each, any wall 150+ out; straight up too, for a shaft out of the water. */
+	if (LibVarValue("ig_planwaterfan", "1") && (AAS_PointContents(bs->eye) & CONTENTS_WATER)) {
+		static const float off[5][2] = {{0, 0}, {-30, 0}, {30, 0}, {0, -30}, {0, 30}};
+		int maxa = LibVarValue("ig_planwaterfanmax", "14"), nb = 0, j, m;
+
+		for (k = 0; k < np && nb < 3; k++) {
+			vec3_t d, ang;
+			if (Distance(pts[k], bs->eye) < 64) continue;
+			VectorSubtract(pts[k], bs->eye, d);
+			vectoangles(d, ang);
+			if (ang[PITCH] > 180) ang[PITCH] -= 360;
+			nb++;
+			for (j = 0; j < 5 && x->numanchors < maxa; j++) {
+				int before = x->numanchors;
+				IGX_AnchorTry(x, ang[PITCH] + off[j][0], ang[YAW] + off[j][1], 150, IGA_ROUTE);
+				for (m = 0; m < before && x->numanchors > before; m++)
+					if (Distance(x->anchors[m], x->anchors[before]) < 64) x->numanchors = before;	/* one there already */
+			}
+			if (nb == 1 && x->numanchors < maxa) {
+				int before = x->numanchors;
+				IGX_AnchorTry(x, -80, ang[YAW], 150, IGA_ROUTE);
+				for (m = 0; m < before && x->numanchors > before; m++)
+					if (Distance(x->anchors[m], x->anchors[before]) < 64) x->numanchors = before;
+			}
+		}
+	}
 	return wet;
 }
 
@@ -1354,6 +1416,18 @@ int IG_Plan(bot_state_t *bs, bot_goal_t *goal, bot_moveresult_t *mr)
 				}
 			}
 		}
+	}
+	/* a ladder beside a drop, the bot off the rim (q2ctf1's shaft down to the water, Billy hooks
+	 * straight down): the drop's logic, not the ladder's stock descent (ig_planladderdrop), once
+	 * falling (vz < -150) or, on its way down the route, airborne at all (ig_planladderair) -- the
+	 * stock descent took the bot for on the ladder (its areas reach over the top), backed it up and
+	 * pressed jump, back onto the rim. (On the rim itself both were tried and lost: the drop's hooks
+	 * from the ground pull into the lip, and a straight run off it too, 2026-11-29.) */
+	if (hookonly == 1 && LibVarValue("ig_planladderdrop", "1") && !(AAS_PointContents(bs->origin) & CONTENTS_WATER) &&
+		bs->cur_ps.groundEntityNum == ENTITYNUM_NONE) {
+		int mt = mr->traveltype & TRAVELTYPE_MASK;
+		if (bs->cur_ps.velocity[2] < -150 || (LibVarValue("ig_planladderair", "1") && (mt == TRAVEL_WALKOFFLEDGE || mt == TRAVEL_JUMP)))
+			hookonly = 0;
 	}
 	if (planwater && (AAS_PointContents(bs->origin) & CONTENTS_WATER)) hookonly = 1;
 	if (planwater && !hookonly) {
@@ -1596,7 +1670,7 @@ int IG_Plan(bot_state_t *bs, bot_goal_t *goal, bot_moveresult_t *mr)
 			if (x.hookonly == 1 && x.canfire) IGX_RouteAnchors(&x, 1);
 			{	int nr = x.numanchors, ns = 0;
 				for (i = 0; i < nr; i++)
-					for (k = 0; k < 3; k++) { OPT(PO_SLING, 0, 0, i, 1, k == 0 ? 3 : k == 1 ? 8 : 15, 0); opts[n - 1].hookmul = IGX_ClassMul(x.anchorclass[i]); }
+					for (k = 0; k < 3; k++) { if (k == 2 && i >= 6) break; OPT(PO_SLING, 0, 0, i, 1, k == 0 ? 3 : k == 1 ? 8 : 15, 0); opts[n - 1].hookmul = IGX_ClassMul(x.anchorclass[i]); }	/* (r15 for the first six: room for the water fan) */
 				/* a drop (Billy, spot 2 of his q2ctf1 demo): always on the hook somewhere --
 				 * a slingshot to a wall ahead, or a jump off and a grapple-down */
 				if (x.hookonly == 2 && x.canfire) {
@@ -1659,7 +1733,8 @@ int IG_Plan(bot_state_t *bs, bot_goal_t *goal, bot_moveresult_t *mr)
 
 			opts[i].ok = stt > 0;
 			if (x.hookonly == 2) opts[i].cost = stt * 0.01f - LibVarValue("ig_plandropmargin", "0.1") + IGX_FallPrice(&x, IGX_StockDropDamage(&x));
-			else opts[i].cost = stt * 0.01f - LibVarValue("ig_planwatermargin", "0.3");
+			else opts[i].cost = stt * 0.01f - LibVarValue("ig_planwatermargin", "0.3") + IGX_LadderPen(&x, bs->origin, sa)
+				+ (AAS_PointContents(bs->origin) & CONTENTS_WATER ? 0 : LibVarValue("ig_planstockpen", "1"));	/* by a ladder, dry: the stock move is slower than its navigation time (q2ctf1's shaft rim: 0.7 priced, 1.6 s taken) */
 		}
 		if (!opts[i].ok) continue;
 		/* the option under way gets the benefit of the doubt */
@@ -1700,14 +1775,20 @@ int IG_Plan(bot_state_t *bs, bot_goal_t *goal, bot_moveresult_t *mr)
 	if (x.hookonly == 2 && !x.hook && LibVarValue("ig_plandropalways", "1") &&
 		(!LibVarValue("ig_plandropalwayshurt", "1") || IGX_StockDropDamage(&x) > 0)) {
 		int anyhook = 0;
-		for (i = 0; i < n; i++) if (opts[i].ok && (opts[i].kind == PO_SLING || opts[i].kind == PO_FIRE)) anyhook = 1;
+		/* a hook that goes down (ig_plandropdownonly): one ending ig_plandropmin/2 below at least -- the
+		 * forced pick had taken a slingshot back the way the bot came, and hooks pulled into the lip */
+		float downz = bs->origin[2] - LibVarValue("ig_plandropmin", "150") * 0.5f;
+		int downonly = LibVarValue("ig_plandropdownonly", "1");
+#define IGX_DOWNHOOK(o) ((o).ok && ((o).kind == PO_SLING || (o).kind == PO_FIRE) && (!downonly || (o).endorg[2] < downz))
+		for (i = 0; i < n; i++) if (IGX_DOWNHOOK(opts[i])) anyhook = 1;
 		if (anyhook) {
 			best = -1; bestcost = 1e9f;
 			for (i = 0; i < n; i++) {
-				if (opts[i].kind == PO_RUN) opts[i].ok = 0;
-				if (opts[i].ok && opts[i].cost < bestcost) { bestcost = opts[i].cost; best = i; }
+				if (!IGX_DOWNHOOK(opts[i])) { opts[i].ok = 0; continue; }	/* out of the near-best pick too */
+				if (opts[i].cost < bestcost) { bestcost = opts[i].cost; best = i; }
 			}
 		}
+#undef IGX_DOWNHOOK
 	}
 	if ((trap_Cvar_VariableIntegerValue("ig_plandebug") == 5 && !ground && IGX_HSpeed(bs) >= 500) || trap_Cvar_VariableIntegerValue("ig_plandebug") == 6) {	/* every option, flying fast (6: always) */
 		BotAI_Print(PRT_MESSAGE, "igopts %d at %.0f %.0f %.0f v %.0f n %d best %d:", c, bs->origin[0], bs->origin[1], bs->origin[2], IGX_HSpeed(bs), n, best);
@@ -1715,6 +1796,14 @@ int IG_Plan(bot_state_t *bs, bot_goal_t *goal, bot_moveresult_t *mr)
 			if (opts[i].anchor >= 0)
 				BotAI_Print(PRT_MESSAGE, " %s/%s@%.0f,%.0f,%.0f(p%.0f,r%d)=%s%.2f/d%.0f", po_names[opts[i].kind], iga_names[x.anchorclass[opts[i].anchor]], x.anchors[opts[i].anchor][0], x.anchors[opts[i].anchor][1], x.anchors[opts[i].anchor][2], x.anchorview[opts[i].anchor][PITCH], opts[i].relafter, opts[i].ok ? "" : "X", opts[i].cost, opts[i].falldmg);
 			else BotAI_Print(PRT_MESSAGE, " %s=%s%.2f/d%.0f", po_names[opts[i].kind], opts[i].ok ? "" : "X", opts[i].cost, opts[i].falldmg);
+		BotAI_Print(PRT_MESSAGE, "\n");
+	}
+	if (trap_Cvar_VariableIntegerValue("ig_plandebug") == 7) {	/* every option: flown time, route time from its end, where, penalties */
+		BotAI_Print(PRT_MESSAGE, "igopt7 %d at %.0f %.0f %.0f v %.0f best %d hookonly %d mt %d:", c, bs->origin[0], bs->origin[1], bs->origin[2], IGX_HSpeed(bs), best, x.hookonly, mr->traveltype & TRAVELTYPE_MASK);
+		for (i = 0; i < n; i++)
+			BotAI_Print(PRT_MESSAGE, " [%d %s%s%s %.0f,%.0f,%.0f r%d c%s%.2f t%.2f tt%d p%.2f e%.0f,%.0f,%.0f]", i, po_names[opts[i].kind], opts[i].anchor >= 0 ? "/" : "", opts[i].anchor >= 0 ? iga_names[x.anchorclass[opts[i].anchor]] : "",
+				opts[i].anchor >= 0 ? x.anchors[opts[i].anchor][0] : 0, opts[i].anchor >= 0 ? x.anchors[opts[i].anchor][1] : 0, opts[i].anchor >= 0 ? x.anchors[opts[i].anchor][2] : 0,
+				opts[i].relafter, opts[i].ok ? "" : "X", opts[i].cost, opts[i].simtime, opts[i].endtt, opts[i].pen, opts[i].endorg[0], opts[i].endorg[1], opts[i].endorg[2]);
 		BotAI_Print(PRT_MESSAGE, "\n");
 	}
 	if (trap_Cvar_VariableIntegerValue("ig_plandebug") == 2 && igp_state[c].anchorset && FloatTime() - igp_state[c].flicktime < 0.15f) {
