@@ -1321,8 +1321,25 @@ void BotHarvesterRetreatGoals(bot_state_t *bs) {
 BotTeamGoals
 ==================
 */
+/* IG: ig_ctfdebug 1 (diagnostic, Billy 2026-11-29: Hossman carried the flag a minute and never
+ * went home) -- a line a second per flag carrier: team, flag, long-term goal type, the rush's
+ * away time left, both flags' status, where it is */
+static void IG_CTFCarryLog(bot_state_t *bs, int retreat) {
+	static float last[MAX_CLIENTS];
+	int c = bs->client;
+
+	if (gametype != GT_CTF || c < 0 || c >= MAX_CLIENTS || !LibVarValue("ig_ctfdebug", "0")) return;
+	if (!BotCTFCarryingFlag(bs) || FloatTime() - last[c] < 1) return;
+	last[c] = FloatTime();
+	BotAI_Print(PRT_MESSAGE, "igcarry %.1f %d team %d flag %d ltg %d away %.1f red %d blue %d retreat %d at %.0f %.0f %.0f\n",
+		FloatTime(), c, BotTeam(bs), BotCTFCarryingFlag(bs), bs->ltgtype,
+		bs->rushbaseaway_time > FloatTime() ? bs->rushbaseaway_time - FloatTime() : 0,
+		bs->redflagstatus, bs->blueflagstatus, retreat, bs->origin[0], bs->origin[1], bs->origin[2]);
+}
+
 void BotTeamGoals(bot_state_t *bs, int retreat) {
 
+	IG_CTFCarryLog(bs, retreat);
 	if ( retreat ) {
 		if (gametype == GT_CTF) {
 			BotCTFRetreatGoals(bs);
