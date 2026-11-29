@@ -987,8 +987,8 @@ static void IGX_Simulate(igx_t *x, igopt_t *o)
  *              units: the stairwell and ledge hook (T6); x ig_planupmul (1)
  *   IGA_SIDE   40 degrees off the route: a turn around a corner, worth it only
  *              when it clearly pays; x ig_plansidemul (2) */
-enum { IGA_SLING, IGA_UP, IGA_SIDE, IGA_PADTOP, IGA_CLIMB, IGA_ROUTE, IGA_FAR };
-static const char *iga_names[] = { "sling", "up", "side", "padtop", "climb", "route", "far" };
+enum { IGA_SLING, IGA_UP, IGA_SIDE, IGA_PADTOP, IGA_CLIMB, IGA_ROUTE, IGA_FAR, IGA_TURN };
+static const char *iga_names[] = { "sling", "up", "side", "padtop", "climb", "route", "far", "turn" };
 
 static void IGX_AnchorTry(igx_t *x, float pitch, float yaw, float mind, int cls)
 {
@@ -1121,6 +1121,71 @@ static void IGX_FarAnchors(igx_t *x)
 	}
 }
 
+/* Turn hooks (Billy's suggestion, 2026-11-29; his fast main carry on q2ctf1): down the blue base's
+ * corridor at 800 u/s he hooks past its end, on the way out, turns on the pull and leaves into the
+ * courtyard at 775; the bots hopped it at 450, met the end wall and turned walking (15 u/s). With
+ * the hook, the pull sets the velocity toward the anchor, so a turn hook is an anchor on the exit
+ * line past the corner -- no controller (the corner turn hook removed in ig-0.5 was one), just
+ * anchors the simulation judges. The route's next turn of ig_planturnmin 35+ degrees, 100-700
+ * units on: aimed at points 250/500/800 units along its exit, at the floor and at eye height; a
+ * hook counts where it bites 150+ units past the corner on the exit side (not the corner's wall). */
+static void IGX_TurnAnchors(igx_t *x)
+{
+	bot_state_t *bs = x->bs;
+	vec3_t o, pts[10], in, out, corner;
+	int area, k, tt, rn, np = 0, c = -1, j, h;
+	float path = 0, mint = LibVarValue("ig_planturnmin", "35");
+	aas_reachability_t r;
+	static const float along[3] = {250, 500, 800}, up[2] = {-20, 40};
+
+	if (!LibVarValue("ig_planturn", "1")) return;
+	VectorCopy(bs->origin, pts[0]); np = 1;	/* (VectorCopy is a macro: no np++ inside) */
+	VectorCopy(bs->origin, o);
+	area = AAS_PointAreaNum(o);
+	for (k = 0; k < 9 && area > 0 && area != x->goalarea && path < 1200; k++) {
+		if (!AAS_AreaRouteToGoalArea(area, o, x->goalarea, x->tfl, &tt, &rn) || !rn) break;
+		AAS_ReachabilityFromNum(rn, &r);
+		path += Distance(o, r.start) + Distance(r.start, r.end);
+		if (Distance(r.end, pts[np - 1]) >= 48) { VectorCopy(r.end, pts[np]); np++; }
+		VectorCopy(r.end, o);
+		area = r.areanum;
+	}
+	if (area == x->goalarea && np < 10 && Distance(x->goalorg, pts[np - 1]) >= 48) { VectorCopy(x->goalorg, pts[np]); np++; }
+	for (k = 1; k + 1 < np && c < 0; k++) {
+		float din, cosang;
+		VectorSubtract(pts[k], pts[k - 1], in); in[2] = 0;
+		VectorSubtract(pts[k + 1], pts[k], out); out[2] = 0;
+		if (VectorNormalize(in) < 1 || VectorNormalize(out) < 1) continue;
+		din = Distance(bs->origin, pts[k]);
+		if (din > 700) break;
+		cosang = DotProduct(in, out);
+		if (din >= 100 && cosang < cos(mint * M_PI / 180)) c = k;
+	}
+	if (c < 0) return;
+	VectorCopy(pts[c], corner);
+	/* the exit's direction over its first stretch: to the point 300+ units on, if the route goes there */
+	for (k = c + 1; k < np && Distance(pts[k], corner) < 300; k++) ;
+	if (k >= np) k = np - 1;
+	VectorSubtract(pts[k], corner, out); out[2] = 0;
+	if (VectorNormalize(out) < 1) return;
+	for (j = 0; j < 3; j++)
+		for (h = 0; h < 2 && x->numanchors < PLAN_MAXANCH; h++) {
+			vec3_t t, d, ang, past;
+			int before = x->numanchors;
+			VectorMA(corner, along[j], out, t);
+			t[2] = corner[2] + up[h];
+			VectorSubtract(t, bs->eye, d);
+			if (VectorLength(d) < 200) continue;
+			vectoangles(d, ang);
+			if (ang[PITCH] > 180) ang[PITCH] -= 360;
+			IGX_AnchorTry(x, ang[PITCH], ang[YAW], 200, IGA_TURN);
+			if (x->numanchors > before) {
+				VectorSubtract(x->anchors[before], corner, past); past[2] = 0;
+				if (DotProduct(past, out) < 150) x->numanchors = before;	/* the corner's own wall, or short of it */
+			}
+		}
+}
+
 /* Grappling down (Billy, 2026-11-29): a drop that hurts is taken on the hook --
  * CTF's grapple spares a landing made pulled or just let go, and LMCTF's pull
  * eases in near the anchor. Anchors at the floor below the route's next drop
@@ -1212,6 +1277,7 @@ static void IGX_Anchors(igx_t *x, const vec3_t routedir)
 		if (x->numanchors > before && Distance(x->anchors[before], x->climbanch[i]) > 32) x->numanchors = before;	/* the hook would bite elsewhere */
 	}
 	IGX_FarAnchors(x);
+	IGX_TurnAnchors(x);
 	/* IG-47, Billy's slingshot before a momentum jump (ztn2dm3, 5 tries
 	 * 2026-11-27): in the air at 110-290 u/s he hooks the floor at the very lip
 	 * of the ledge, 120-200 units out and 20-35 degrees down, holds 1-2 frames,
@@ -1344,6 +1410,7 @@ static float IGX_ClassMul(int cls)
 	if (cls == IGA_CLIMB) return LibVarValue("ig_planclimbmul", "0.2");
 	if (cls == IGA_ROUTE) return LibVarValue("ig_planroutemul", "0.5");
 	if (cls == IGA_FAR) return LibVarValue("ig_planfarmul", "1");
+	if (cls == IGA_TURN) return LibVarValue("ig_planturnmul", "0.5");
 	return cls == IGA_SLING ? LibVarValue("ig_planslingmul", "0.3") :
 		   cls == IGA_UP ? LibVarValue("ig_planupmul", "1") : LibVarValue("ig_plansidemul", "2");
 }
