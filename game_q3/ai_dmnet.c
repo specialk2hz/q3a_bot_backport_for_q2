@@ -184,11 +184,17 @@ int BotGoForAir(bot_state_t *bs, int tfl, bot_goal_t *ltg, float range) {
 BotNearbyGoal
 ==================
 */
+float LibVarValue(const char *var_name, const char *value);	/* botlib, as ai_ig_plan.c */
 int BotNearbyGoal(bot_state_t *bs, int tfl, bot_goal_t *ltg, float range) {
 	int ret;
 
 	//check if the bot should go for air
 	if (BotGoForAir(bs, tfl, ltg, range)) return true;
+	/* IG-51: in water with the hook the detour is a pull or two, not the navigation
+	 * file's swim (~150 u/s): q2ctf1's red armour lay 135-212 units off the flag run's
+	 * line through the pool, a 2 s swim detour, and was never taken (Billy, 2026-11-29) */
+	if (bot_grapple.integer && (trap_AAS_PointContents(bs->origin) & CONTENTS_WATER))
+		range *= LibVarValue("ig_nbgwatermul", "2.5");
 	// if the bot is carrying a flag or cubes
 	if (BotCTFCarryingFlag(bs)
 #ifdef MISSIONPACK

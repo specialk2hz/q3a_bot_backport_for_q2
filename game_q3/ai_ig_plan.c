@@ -1694,7 +1694,11 @@ int IG_Plan(bot_state_t *bs, bot_goal_t *goal, bot_moveresult_t *mr)
 			best = i;
 		}
 	}
-	if (x.hookonly == 2 && !x.hook && LibVarValue("ig_plandropalways", "1")) {	/* a drop: the walk-off only if no hook works */
+	/* a drop: the walk-off only if no hook works -- where the walk-off would hurt (Billy's spot 2).
+	 * Where it would not (spot 1, the drop beside the red flag that every carrier takes) the
+	 * planner picks the faster: forcing the hook there cost the flag runs 27 -> 19% captured */
+	if (x.hookonly == 2 && !x.hook && LibVarValue("ig_plandropalways", "1") &&
+		(!LibVarValue("ig_plandropalwayshurt", "1") || IGX_StockDropDamage(&x) > 0)) {
 		int anyhook = 0;
 		for (i = 0; i < n; i++) if (opts[i].ok && (opts[i].kind == PO_SLING || opts[i].kind == PO_FIRE)) anyhook = 1;
 		if (anyhook) {
