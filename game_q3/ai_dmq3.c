@@ -2246,6 +2246,7 @@ int BotWantsToRetreat(bot_state_t *bs) {
 	}
 #endif
 	//
+	if (IG_ArmUnarmed(bs)) return true;	/* IG: B2, unarmed bots run (ig_arm) */
 	if (bs->enemy >= 0) {
 		BotEntityInfo(bs->enemy, &entinfo);
 		// if the enemy is carrying a flag
@@ -2272,6 +2273,7 @@ BotWantsToChase
 int BotWantsToChase(bot_state_t *bs) {
 	aas_entityinfo_t entinfo;
 
+	if (IG_ArmUnarmed(bs)) return false;	/* IG: B2, unarmed bots never chase (ig_arm) */
 	if (gametype == GT_CTF) {
 		//never chase when carrying a CTF flag
 		if (BotCTFCarryingFlag(bs))
@@ -2656,6 +2658,7 @@ bot_moveresult_t BotAttackMove(bot_state_t *bs, int tfl) {
 	else {
 		attack_dist = IDEAL_ATTACKDIST;
 		attack_range = 40;
+		IG_ArmAttackDist(bs, &attack_dist, &attack_range);	/* IG: B2, the super shotgun closes in (ig_arm) */
 	}
 	//if the bot is stupid
 	if (attack_skill <= 0.4) {
@@ -3544,6 +3547,7 @@ void BotCheckAttack(bot_state_t *bs) {
 	vec3_t mins = {-8, -8, -8}, maxs = {8, 8, 8};
 
 	attackentity = bs->enemy;
+	if (IG_ArmHoldFire(bs)) return;	/* IG: B2, no blaster spam (ig_arm) */
 	//
 	BotEntityInfo(attackentity, &entinfo);
 	// if not attacking a player

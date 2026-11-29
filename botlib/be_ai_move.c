@@ -341,6 +341,16 @@ int BotReachabilityArea(vec3_t origin, int client)
 			if (reachnum)
 			{
 				AAS_ReachabilityFromNum(reachnum, &reach);
+				// IG (ig_platarea, with ig_botnav): a plat well below its top is not there yet --
+				// the area it is really in, so a bot that grappled down a lift shaft onto the plat
+				// steps off toward a goal down there, instead of standing still as the plat carries
+				// it back up (q2ctf1's railguns, 2026-11-29: 5 s of an 11 s trip). Riding up still
+				// works: from the bottom the route is the elevator itself.
+				if (LibVarValue("ig_platarea", "0") && origin[2] < reach.end[2] - 64)
+				{
+					int real = BotFuzzyPointReachabilityArea(origin);
+					if (real && AAS_AreaReachability(real)) return real;
+				} //end if
 				return reach.areanum;
 			} //end if
 		} //end else if

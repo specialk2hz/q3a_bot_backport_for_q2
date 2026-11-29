@@ -61,4 +61,14 @@ void IG_PlanTakeFlight(int c);
 int  IG_PlanRepositionUrge(int c);		/* ai_ig_sling.c */
 
 
+/* ai_ig_arm.c: B2, arm up and fight only when armed (libvar ig_arm) */
+int  IG_ArmOn(void);
+int  IG_ArmArmed(bot_state_t *bs);
+int  IG_ArmUpWanted(bot_state_t *bs);
+int  IG_ArmUpGoal(bot_state_t *bs, int tfl, bot_goal_t *goal);
+int  IG_ArmUnarmed(bot_state_t *bs);
+int  IG_ArmHoldFire(bot_state_t *bs);
+void IG_ArmAttackDist(bot_state_t *bs, float *dist, float *range);
+
 #endif
+

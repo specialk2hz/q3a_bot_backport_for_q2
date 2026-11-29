@@ -1510,6 +1510,84 @@ int BotChooseLTGItem(int goalstate, vec3_t origin, int *inventory, int travelfla
 	return true;
 } //end of the function BotChooseLTGItem
 //===========================================================================
+// IG (B2, arming up; Billy 2026-11-29): the item goal of a bot that is not armed or fit.
+// Only the items want() names, each worth want(classname) -- a strong weapon, its ammo,
+// armour or health -- over the travel time, nearest first; no random roam when none is
+// up (returns false: the caller keeps its usual goal). Items taken lately are avoided as in
+// BotChooseLTGItem, so a picked-up weapon is not chased while it respawns. maxtt (> 0): only items
+// that near, in travel time (1/100 s); maxdist (> 0): and that near in a straight line.
+//===========================================================================
+int IG_BotChooseArmItem(int goalstate, vec3_t origin, int travelflags, float (*want)(const char *classname, void *ctx), void *ctx, int maxtt, float maxdist)
+{
+	int areanum, t;
+	float weight, bestweight, avoidtime;
+	iteminfo_t *iteminfo;
+	levelitem_t *li, *bestitem;
+	bot_goal_t goal;
+	bot_goalstate_t *gs;
+
+	gs = BotGoalStateFromHandle(goalstate);
+	if (!gs || !itemconfig || !want)
+		return false;
+	areanum = BotReachabilityArea(origin, gs->client);
+	if (!areanum || !AAS_AreaReachability(areanum))
+		areanum = gs->lastreachabilityarea;
+	gs->lastreachabilityarea = areanum;
+	if (!areanum)
+		return false;
+	bestweight = 0;
+	bestitem = NULL;
+	for (li = levelitems; li; li = li->next)
+	{
+		if (li->flags & (IFL_NOTBOT | IFL_ROAM))
+			continue;
+		if (g_gametype >= GT_TEAM && (li->flags & IFL_NOTTEAM))
+			continue;
+		if (!li->goalareanum || !li->entitynum)
+			continue;
+		if (maxdist > 0 && Distance(origin, li->goalorigin) > maxdist)
+			continue;
+		iteminfo = &itemconfig->iteminfo[li->iteminfo];
+		weight = want(iteminfo->classname, ctx);
+		if (weight <= 0)
+			continue;
+		t = AAS_AreaTravelTimeToGoalArea(areanum, origin, li->goalareanum, travelflags);
+		if (t <= 0 || (maxtt > 0 && t > maxtt))
+			continue;
+		avoidtime = BotAvoidGoalTime(goalstate, li->number);
+		if (avoidtime - t * 0.009 > 0)
+			continue;
+		weight /= (float) t * TRAVELTIME_SCALE;
+		if (weight > bestweight)
+		{
+			bestweight = weight;
+			bestitem = li;
+		}
+	}
+	if (!bestitem)
+		return false;
+	Com_Memset(&goal, 0, sizeof(bot_goal_t));
+	iteminfo = &itemconfig->iteminfo[bestitem->iteminfo];
+	VectorCopy(bestitem->goalorigin, goal.origin);
+	VectorCopy(iteminfo->mins, goal.mins);
+	VectorCopy(iteminfo->maxs, goal.maxs);
+	goal.areanum = bestitem->goalareanum;
+	goal.entitynum = bestitem->entitynum;
+	goal.number = bestitem->number;
+	goal.flags = GFL_ITEM;
+	if (bestitem->timeout)
+		goal.flags |= GFL_DROPPED;
+	goal.iteminfo = bestitem->iteminfo;
+	avoidtime = bestitem->timeout ? AVOID_DROPPED_TIME : iteminfo->respawntime;
+	if (!avoidtime)
+		avoidtime = AVOID_DEFAULT_TIME;
+	if (avoidtime < AVOID_MINIMUM_TIME)
+		avoidtime = AVOID_MINIMUM_TIME;
+	BotAddToAvoidGoals(gs, bestitem->number, avoidtime);
+	BotPushGoal(goalstate, &goal);
+	return true;
+}
+//===========================================================================
 //
 // Parameter:				-
 // Returns:					-

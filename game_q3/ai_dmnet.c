@@ -1052,6 +1052,7 @@ int BotLongTermGoal(bot_state_t *bs, int tfl, int retreat, bot_goal_t *goal) {
 
 	//FIXME: also have air long term goals?
 	//
+	if (IG_ArmUpWanted(bs)) return IG_ArmUpGoal(bs, tfl, goal);	/* IG: B2, arming up before any task (ig_arm) */
 	//if the bot is leading someone and not retreating
 	if (bs->lead_time > 0 && !retreat) {
 		if (bs->lead_time < FloatTime()) {

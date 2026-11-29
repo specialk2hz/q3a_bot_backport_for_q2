@@ -1,0 +1,212 @@
+/*
+This program is free software; you can redistribute it and/or
+modify it under the terms of the GNU General Public License
+as published by the Free Software Foundation; either version 2
+of the License, or (at your option) any later version.
+*/
+/* game_q3/ai_ig_arm.c -- B2 of the CTF behaviour plan (Billy, 2026-11-29): arm up, and fight only
+ * when armed. Libvar ig_arm (game cvar ig_botarm), off = the stock Q3 brain.
+ *
+ * - Armed: a strong weapon with ammo to fight -- the rocket launcher (5 rockets), railgun (5 slugs),
+ *   chaingun (50 bullets), hyperblaster or BFG (50 cells), super shotgun (10 shells). Fit: health +
+ *   armour of ig_armfit (80) or more.
+ * - Arming up: a bot that is not armed, or not fit, drops its long-term goal (a team task included:
+ *   attacking, escorting, returning) for the nearest strong weapon, its ammo, armour or health, then
+ *   picks the task up again (Billy: re-arm every time; a bot is nearly useless without proper guns,
+ *   armour or health). Not a carrier (its own step, B3), not a defender at its stand. A spell of arming
+ *   lasts at most ig_armmax (30) s, then ig_armcool (15) s off, so a map with no guns up does not
+ *   hold a bot back for good.
+ * - Unarmed bots run (Billy: almost always): they retreat from every fight and never chase.
+ * - No blaster spam: with the blaster, shotgun or machinegun the bot holds its fire unless the enemy
+ *   is within ig_armclose (160) units.
+ * - The super shotgun closes in (Billy: it is strong up close): its fighting distance is
+ *   ig_armssgdist (70) units, the stock bots' 140 for every weapon.
+ * - The railgun as a second gun (Billy: more railgun): an armed, fit bot without a railgun takes one
+ *   that is up within ig_armraildist (1200) units in a straight line and ig_armrailtt (45) s of route,
+ *   then goes back to its task -- q2ctf1's railguns lie down a lift off each flag room, its rocket
+ *   launchers by the flags, so arming up ended at the rocket launcher and the railgun was taken 0.17
+ *   times in 10 minutes. The route time is loose on purpose: the navigation prices a lift at 50 +
+ *   height x 100 / speed, baked into the map's file -- 39 s from the blue flag to its railgun, which a
+ *   bot runs in 10-13 s. Looked for every ig_armrailwait (4) s; a spell lasts at most 15 s.
+ */
+
+#include "../botlib/ai_q2_compat.h"
+#include "ai_main.h"
+#include "ai_dmq3.h"
+#include "ai_dmnet.h"
+#include "ai_ig.h"
+#include "chars.h"
+#include "inv.h"
+
+#define IGW_BLASTER     1
+#define IGW_SHOTGUN     2
+#define IGW_SSG         3
+#define IGW_MACHINEGUN  4
+
+int IG_BotChooseArmItem(int goalstate, vec3_t origin, int travelflags, float (*want)(const char *classname, void *ctx), void *ctx, int maxtt, float maxdist);
+float LibVarValue(const char *var_name, const char *value);
+int BotReachedGoal(bot_state_t *bs, bot_goal_t *goal);
+int BotGetItemLongTermGoal(bot_state_t *bs, int tfl, bot_goal_t *goal);
+
+static struct {
+	int		active, rail;	/* arming up; of which a railgun detour */
+	float	since, cool, goaltime, railcheck;
+	int		fresh;
+} igarm[MAX_CLIENTS];
+
+int IG_ArmOn(void)
+{
+	return LibVarValue("ig_arm", "0") != 0;
+}
+
+#define INV(x) (bs->inventory[x])
+
+int IG_ArmArmed(bot_state_t *bs)
+{
+	return (INV(INVENTORY_ROCKETLAUNCHER) > 0 && INV(INVENTORY_ROCKETS) >= 5) ||
+		   (INV(INVENTORY_RAILGUN) > 0 && INV(INVENTORY_SLUGS) >= 5) ||
+		   (INV(INVENTORY_CHAINGUN) > 0 && INV(INVENTORY_BULLETS) >= 50) ||
+		   (INV(INVENTORY_HYPERBLASTER) > 0 && INV(INVENTORY_CELLS) >= 50) ||
+		   (INV(INVENTORY_BFG10K) > 0 && INV(INVENTORY_CELLS) >= 50) ||
+		   (INV(INVENTORY_SUPERSHOTGUN) > 0 && INV(INVENTORY_SHELLS) >= 10);
+}
+
+static int IG_ArmFit(bot_state_t *bs)
+{
+	return INV(INVENTORY_HEALTH) + INV(INVENTORY_ARMOR) >= LibVarValue("ig_armfit", "80");
+}
+
+/* how much an arming-up bot wants an item (0: not at all); weapons stay in CTF, so a gun it has is ammo only */
+static float IG_ArmWant(const char *cls, void *ctx)
+{
+	bot_state_t *bs = ctx;
+	int armed = IG_ArmArmed(bs), hurt = INV(INVENTORY_HEALTH) < 80, bare = INV(INVENTORY_ARMOR) < 50;
+	float body = armed ? 1 : 0.5f;	/* unarmed: guns first */
+
+	if (!strcmp(cls, "weapon_rocketlauncher")) return INV(INVENTORY_ROCKETLAUNCHER) ? 0 : 1.0f;
+	if (!strcmp(cls, "weapon_railgun")) return INV(INVENTORY_RAILGUN) ? 0 : 1.0f;
+	if (!strcmp(cls, "weapon_bfg")) return INV(INVENTORY_BFG10K) ? 0 : 1.0f;
+	if (!strcmp(cls, "weapon_hyperblaster")) return INV(INVENTORY_HYPERBLASTER) ? 0 : 0.9f;
+	if (!strcmp(cls, "weapon_chaingun")) return INV(INVENTORY_CHAINGUN) ? 0 : 0.9f;
+	if (!strcmp(cls, "weapon_supershotgun")) return INV(INVENTORY_SUPERSHOTGUN) ? 0 : 0.8f;
+	if (!strcmp(cls, "ammo_rockets")) return INV(INVENTORY_ROCKETLAUNCHER) && INV(INVENTORY_ROCKETS) < 20 ? 0.7f : 0;
+	if (!strcmp(cls, "ammo_slugs")) return INV(INVENTORY_RAILGUN) && INV(INVENTORY_SLUGS) < 10 ? 0.7f : 0;
+	if (!strcmp(cls, "ammo_cells")) return (INV(INVENTORY_HYPERBLASTER) || INV(INVENTORY_BFG10K)) && INV(INVENTORY_CELLS) < 100 ? 0.7f : 0;
+	if (!strcmp(cls, "ammo_bullets")) return INV(INVENTORY_CHAINGUN) && INV(INVENTORY_BULLETS) < 100 ? 0.6f : 0;
+	if (!strcmp(cls, "ammo_shells")) return INV(INVENTORY_SUPERSHOTGUN) && INV(INVENTORY_SHELLS) < 20 ? 0.6f : 0;
+	if (bare) {
+		if (!strcmp(cls, "item_armor_body")) return 1.0f * body;
+		if (!strcmp(cls, "item_armor_combat")) return 0.8f * body;
+		if (!strcmp(cls, "item_power_shield")) return 0.6f * body;
+		if (!strcmp(cls, "item_armor_jacket")) return 0.5f * body;
+		if (!strcmp(cls, "item_armor_shard")) return 0.1f * body;
+	}
+	if (hurt) {
+		if (!strcmp(cls, "item_health_mega")) return 1.0f * body;
+		if (!strcmp(cls, "item_health_large")) return 0.5f * body;
+		if (!strcmp(cls, "item_health")) return 0.3f * body;
+		if (!strcmp(cls, "item_health_small")) return 0.05f * body;
+	}
+	return 0;
+}
+
+/* the railgun detour: only the railgun */
+static float IG_ArmWantRail(const char *cls, void *ctx)
+{
+	return !strcmp(cls, "weapon_railgun") ? 1.0f : 0;
+}
+
+/* B2: is this bot arming up (state kept per client)? Every think, from BotLongTermGoal */
+int IG_ArmUpWanted(bot_state_t *bs)
+{
+	int c = bs->client, need;
+	float now = FloatTime();
+
+	if (!IG_ArmOn() || c < 0 || c >= MAX_CLIENTS || BotIsDead(bs)) return 0;
+	if (BotCTFCarryingFlag(bs) || bs->ltgtype == LTG_DEFENDKEYAREA) {
+		igarm[c].active = 0;
+		return 0;
+	}
+	need = !IG_ArmArmed(bs) || !IG_ArmFit(bs);
+	if (igarm[c].active && igarm[c].rail) {	/* the railgun detour: till it is taken, or 15 s */
+		if (need) igarm[c].rail = 0;		/* hurt or out of ammo on the way: a real arm-up now */
+		else if (bs->inventory[INVENTORY_RAILGUN] > 0 || now - igarm[c].since > 15) {
+			igarm[c].active = igarm[c].rail = 0;
+			bs->ltg_time = 0;
+			return 0;
+		} else return 1;
+	}
+	if (!igarm[c].active) {
+		if (!need) {
+			if (bs->inventory[INVENTORY_RAILGUN] > 0 || !LibVarValue("ig_armrail", "1") || now < igarm[c].railcheck) return 0;
+			igarm[c].railcheck = now + LibVarValue("ig_armrailwait", "4");
+			/* pushed over the current goal, which comes back once the railgun is taken */
+			if (!IG_BotChooseArmItem(bs->gs, bs->origin, bs->tfl, IG_ArmWantRail, bs, (int)(LibVarValue("ig_armrailtt", "45") * 100), LibVarValue("ig_armraildist", "1200")))
+				return 0;
+			igarm[c].active = igarm[c].rail = 1;
+			igarm[c].since = now;
+			igarm[c].goaltime = now + 15;
+			return 1;
+		}
+		if (now < igarm[c].cool) return 0;
+		igarm[c].active = 1;
+		igarm[c].rail = 0;
+		igarm[c].since = now;
+		igarm[c].fresh = 1;
+		return 1;
+	}
+	if (!need || now - igarm[c].since > LibVarValue("ig_armmax", "30")) {
+		igarm[c].active = 0;
+		if (need) igarm[c].cool = now + LibVarValue("ig_armcool", "15");
+		bs->ltg_time = 0;	/* the usual goal chosen afresh */
+		return 0;
+	}
+	return 1;
+}
+
+/* B2: the arming bot's long-term goal: the arm item, or (none up) the usual item goal -- not a team task */
+int IG_ArmUpGoal(bot_state_t *bs, int tfl, bot_goal_t *goal)
+{
+	int c = bs->client;
+	float now = FloatTime();
+
+	if (igarm[c].fresh || !trap_BotGetTopGoal(bs->gs, goal) || BotReachedGoal(bs, goal) || igarm[c].goaltime < now) {
+		igarm[c].fresh = 0;
+		trap_BotPopGoal(bs->gs);
+		if (IG_BotChooseArmItem(bs->gs, bs->origin, tfl, igarm[c].rail ? IG_ArmWantRail : IG_ArmWant, bs, 0, 0)) {
+			igarm[c].goaltime = now + 10;
+			return trap_BotGetTopGoal(bs->gs, goal);
+		}
+		bs->ltg_time = 0;
+		return BotGetItemLongTermGoal(bs, tfl, goal);
+	}
+	return 1;
+}
+
+/* B2: unarmed bots run from fights (BotWantsToRetreat) and never chase (BotWantsToChase) */
+int IG_ArmUnarmed(bot_state_t *bs)
+{
+	return IG_ArmOn() && !BotCTFCarryingFlag(bs) && !IG_ArmArmed(bs);
+}
+
+/* B2: no blaster spam -- a weak gun holds fire unless the enemy is close (BotCheckAttack) */
+int IG_ArmHoldFire(bot_state_t *bs)
+{
+	int w = bs->cur_ps.weapon;
+	aas_entityinfo_t entinfo;
+	vec3_t d;
+
+	if (!IG_ArmOn() || (w != IGW_BLASTER && w != IGW_SHOTGUN && w != IGW_MACHINEGUN) || bs->enemy < 0) return 0;
+	BotEntityInfo(bs->enemy, &entinfo);
+	VectorSubtract(entinfo.origin, bs->origin, d);
+	return VectorLength(d) > LibVarValue("ig_armclose", "160");
+}
+
+/* B2: the super shotgun closes in (BotAttackMove's fighting distance) */
+void IG_ArmAttackDist(bot_state_t *bs, float *dist, float *range)
+{
+	if (IG_ArmOn() && bs->cur_ps.weapon == IGW_SSG) {
+		*dist = LibVarValue("ig_armssgdist", "70");
+		*range = 30;
+	}
+}
