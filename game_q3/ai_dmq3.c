@@ -1601,9 +1601,7 @@ void BotSetupForMovement(bot_state_t *bs) {
 	if (bs->cur_ps.pm_flags & PMF_DUCKED) initmove.presencetype = PRESENCE_CROUCH;
 	else initmove.presencetype = PRESENCE_NORMAL;
 	//
-	// IG: the walker trait (Crash, 1.0: walks everywhere at 200 u/s) is ignored under the planner
-	// (ig_planwalker 0): a walking bot cannot move like a seasoned player (Billy, q2ctf1, 2026-11-29)
-	if (bs->walker > 0.5 && (!IG_PlanOn() || LibVarValue("ig_planwalker", "0"))) initmove.or_moveflags |= MFL_WALK;
+	if (bs->walker > 0.5) initmove.or_moveflags |= MFL_WALK;
 	//
 	VectorCopy(bs->viewangles, initmove.viewangles);
 	//
