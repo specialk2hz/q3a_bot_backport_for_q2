@@ -37,6 +37,7 @@ of the License, or (at your option) any later version.
 #include "ai_dmq3.h"
 #include "ai_ig.h"
 #include "chars.h"
+#include "inv.h"				/* INVENTORY_HEALTH: the fall price */
 #include "../botlib/be_ig_hook.h"
 
 int AAS_AreaRouteToGoalArea(int areanum, vec3_t origin, int goalareanum, int travelflags, int *traveltime, int *reachnum);
@@ -82,6 +83,9 @@ typedef struct {
 	vec3_t	atvel[3];
 	int		athook[3];	/* and its hook then (0 none, 1 flying, 2+ pulling) */
 	int		nat;
+	float	falldmg;	/* the fall damage its simulation takes */
+	float	pen;		/* its penalties: hook price, walls, the floor pull, falls (s) */
+	int		holdland;	/* a grapple-down: held through the landing, let go once down (Billy's three, 2026-11-29) */
 } igopt_t;
 
 typedef struct {
@@ -116,6 +120,9 @@ typedef struct {
 	vec3_t		climbanch[3];				/* its anchors (bspc's, the climb table's frame and floor) */
 	float		turnahead;					/* the route's turn within a hop's reach, degrees */
 	vec3_t		look, lookfrom;
+	int			hookonly;					/* water or a ladder: only route hooks against the stock swim or climb (ig_planwater) */
+	int			dropseq;					/* in the air after a drop's hook: the next hook keeps the drop's reach */
+	int			fallcheck;					/* falling: a drop mode if the fall lands 150+ below (IGX_DropAhead) */
 } igx_t;
 
 static struct {
@@ -127,6 +134,10 @@ static struct {
 	int		anchorclass;	/* the flicked anchor's class */
 	int		landhop;		/* a landing hop decided: jump held coming down until it lands */
 	int		padfired;		/* IG-40 pad top: this pad flight has had its slingshot */
+	float	hookstill;		/* our hook pulling but the bot still since then (0: moving) */
+	int		flickhold, holdland;	/* the flicked anchor is a grapple-down's; the hook out is one (held until down) */
+	int		dropseq;		/* a drop's hook fired, not yet down: its follow-up hooks keep the drop's reach */
+	int		dropceil, dropdice;	/* this drop: the ceiling fancied; the dice rolled for it */
 	int		fightside;		/* the strafe side in a fight's air time, swapped every think */
 	float	anchornz;
 	vec3_t	firedir;		/* ...along this: the flight a flying hook keeps */
@@ -652,10 +663,12 @@ static void IGX_Input(igx_t *x, const igopt_t *o, int t, const igpm_t *pm, const
 	if (t == 0 && o->anchor >= 0) VectorCopy(x->anchorview[o->anchor], in->view);
 	if (t == 0 && o->letgo) in->letgo = 1;
 	if (t == o->fire) in->fire = 1;
-	if (o->relafter > 0 && latch >= 0 && t - latch >= o->relafter) in->letgo = 1;
+	if (o->holdland) {	/* a grapple-down: no early let-go; once down, let go */
+		if (latch >= 0 && pm->hook >= 2 && pm->ground) in->letgo = 1;
+	} else if (o->relafter > 0 && latch >= 0 && t - latch >= o->relafter) in->letgo = 1;
 	/* a slingshot lets go before the pull drags it onto the floor (Billy, 5
 	 * of 5): coming down, and the floor within a think's fall */
-	if ((o->kind == PO_SLING || o->kind == PO_FIRE) && latch >= 0 && t > latch && pm->hook >= 2 && !pm->ground && pm->vel[2] < 0) {
+	if ((o->kind == PO_SLING || o->kind == PO_FIRE) && !o->holdland && latch >= 0 && t > latch && pm->hook >= 2 && !pm->ground && pm->vel[2] < 0) {
 		bsp_trace_t tr;
 		vec3_t down, mins = {-16, -16, -24}, maxs = {16, 16, 32}, org;
 
@@ -706,6 +719,82 @@ static void IGX_Start(igx_t *x, igpm_t *pm)
 
 static int IGX_EndUnsafe(igx_t *x, igpm_t *pm);
 
+/* Fall damage (2026-11-29), in seconds: ig_planfallhp (0.05) s a point of health,
+ * more the more hurt the bot is (x1 at 100 health, to x4 at 25) and x2 carrying a
+ * flag; a fall that kills, ig_planfalldeath (20) s. Nothing where the mode has no
+ * fall damage (instagib). */
+static float IGX_FallPrice(igx_t *x, float dmg)
+{
+	float hp, mul;
+
+	if (dmg <= 0 || !LibVarValue("ig_falldamage", "0") || !LibVarValue("ig_planfall", "1")) return 0;
+	hp = x->bs->inventory[INVENTORY_HEALTH];
+	if (hp <= 0) hp = 100;
+	if (dmg >= hp) return LibVarValue("ig_planfalldeath", "20");
+	mul = 100 / hp; if (mul < 1) mul = 1; if (mul > 4) mul = 4;
+	if (gametype == GT_CTF && BotCTFCarryingFlag(x->bs)) mul *= 2;
+	return dmg * LibVarValue("ig_planfallhp", "0.05") * mul;
+}
+
+/* the drop the route takes next from here (a walk off a ledge, a jump down): the
+ * damage its fall does, landing as P_FallingDamage has it; 0 if none or into water */
+static float IGX_RouteDropDamage(igx_t *x, const vec3_t org, int area)
+{
+	aas_reachability_t r;
+	int tt, rn, tv;
+	float h, vz, delta;
+
+	if (!area || area == x->goalarea || !LibVarValue("ig_falldamage", "0")) return 0;
+	if (!AAS_AreaRouteToGoalArea(area, (vec_t *) org, x->goalarea, x->tfl, &tt, &rn) || !rn) return 0;
+	AAS_ReachabilityFromNum(rn, &r);
+	tv = r.traveltype & TRAVELTYPE_MASK;
+	if (tv != TRAVEL_WALKOFFLEDGE && tv != TRAVEL_JUMP) return 0;
+	h = r.start[2] - r.end[2];
+	if (h <= 0 || (AAS_PointContents(r.end) & CONTENTS_WATER)) return 0;
+	vz = sqrt(2 * 800 * h);
+	delta = vz * vz * 0.0001f;
+	return delta > 30 ? (delta - 30) / 2 : 0;
+}
+
+static void IGX_Start(igx_t *x, igpm_t *pm);
+static int IGX_DropAhead(igx_t *x)
+{
+	bot_state_t *bs = x->bs;
+	aas_reachability_t r;
+	int tt, rn, tv, area = AAS_PointAreaNum(bs->origin);
+	float min = LibVarValue("ig_plandropmin", "150");
+
+	if (bs->cur_ps.groundEntityNum == ENTITYNUM_NONE) {	/* where the fall lands, not what is straight below: a
+		 * ceiling hook off q2ctf1's ledge rises over the ledge, then falls 400 units past its edge */
+		igpm_t f;
+		IGX_Start(x, &f);
+		IG_PmoveHookRelease(&f);
+		IGX_EndUnsafe(x, &f);
+		return bs->origin[2] - f.org[2] > min || f.falldmg > 0;
+	}
+	if (!area || area == x->goalarea) return 0;
+	if (!AAS_AreaRouteToGoalArea(area, bs->origin, x->goalarea, x->tfl, &tt, &rn) || !rn) return 0;
+	AAS_ReachabilityFromNum(rn, &r);
+	tv = r.traveltype & TRAVELTYPE_MASK;
+	return (tv == TRAVEL_WALKOFFLEDGE || tv == TRAVEL_JUMP) && r.start[2] - r.end[2] > min;
+}
+
+static float IGX_StockDropDamage(igx_t *x)
+{
+	bot_state_t *bs = x->bs;
+
+	if (bs->cur_ps.groundEntityNum != ENTITYNUM_NONE)
+		return IGX_RouteDropDamage(x, bs->origin, AAS_PointAreaNum(bs->origin));
+	{
+		igpm_t f;
+		IGX_Start(x, &f);
+		IG_PmoveHookRelease(&f);
+		f.reltime = -1;		/* the stock fall: no hook */
+		IGX_EndUnsafe(x, &f);
+		return f.falldmg;
+	}
+}
+
 static void IGX_Simulate(igx_t *x, igopt_t *o)
 {
 	igpm_t pm;
@@ -733,7 +822,7 @@ static void IGX_Simulate(igx_t *x, igopt_t *o)
 		else VectorCopy(lastroute, route);
 		/* on the ground where the route takes a step of its own: the stock
 		 * movement takes it from here, and the travel time counts it */
-		if (special && t > 0 && pm.ground && !pm.hook) { stop = 1; break; }
+		if (special && t > 0 && pm.ground && !pm.hook) { stop = 1; pm.falldmg += IGX_RouteDropDamage(x, pm.org, pm.area); break; }
 		if (!x->released && !pm.hook && latch >= 0) { x->released = 1; x->reljumps = pm.jumps; }	/* lost, or let go */
 		IGX_Input(x, o, t, &pm, route, latch, &in);
 		if (in.letgo) {
@@ -763,7 +852,7 @@ static void IGX_Simulate(igx_t *x, igopt_t *o)
 			/* Billy lets go before the pull drags him onto the floor (5 of 5
 			 * in his demo): every 50 ms pulled along the floor costs, as the
 			 * friction there takes the pull's speed */
-			if (pulled && pm.ground) wallpen += x->pullfloor;
+			if (pulled && pm.ground && !o->holdland) wallpen += x->pullfloor;
 			/* IG-47 (Billy): before a momentum jump the hook is a slingshot -- let
 			 * go on this side and make the jump on the speed; still hooked past
 			 * the edge is a pull across, predictable: priced ig_fastjumphookacross
@@ -803,7 +892,7 @@ static void IGX_Simulate(igx_t *x, igopt_t *o)
 			if (pm.ground && VectorLength(vh) < 330) break;
 			if (IGX_RouteDirS(x, pm.org, pm.area, route, &special)) VectorCopy(route, lastroute);
 			else VectorCopy(lastroute, route);
-			if (special && pm.ground) break;
+			if (special && pm.ground) { pm.falldmg += IGX_RouteDropDamage(x, pm.org, pm.area); break; }
 			/* (A coast that hops its landings like the real bot predicts 1.5 s
 			 * better -- 136 -> 57 units off on ztn2dm3 -- but chose worse: 28 maps,
 			 * -4 u/s, time over 400 -1.3 points. Tried 2026-11-28, removed.) */
@@ -825,12 +914,18 @@ static void IGX_Simulate(igx_t *x, igopt_t *o)
 	/* where it ends: the route's time from there */
 	area = pm.area;
 	VectorCopy(pm.org, end);
+	{	float dmg = pm.falldmg;
 	if (!pm.ground && !pm.pad && !pm.teleport && !stop) {	/* still in the air: where it comes down */
 		igpm_t fall = pm;
 
 		if (IGX_EndUnsafe(x, &fall)) return;	/* a pit, or lava below */
 		VectorCopy(fall.org, end);
 		area = fall.area;
+		dmg = fall.falldmg;
+	}
+	wallpen += IGX_FallPrice(x, dmg);
+	o->falldmg = dmg;
+	o->pen = wallpen;
 	}
 	if (!area) return;
 	if (area == x->goalarea) tt = 0;
@@ -860,8 +955,8 @@ static void IGX_Simulate(igx_t *x, igopt_t *o)
  *              units: the stairwell and ledge hook (T6); x ig_planupmul (1)
  *   IGA_SIDE   40 degrees off the route: a turn around a corner, worth it only
  *              when it clearly pays; x ig_plansidemul (2) */
-enum { IGA_SLING, IGA_UP, IGA_SIDE, IGA_PADTOP, IGA_CLIMB };
-static const char *iga_names[] = { "sling", "up", "side", "padtop", "climb" };
+enum { IGA_SLING, IGA_UP, IGA_SIDE, IGA_PADTOP, IGA_CLIMB, IGA_ROUTE, IGA_FAR };
+static const char *iga_names[] = { "sling", "up", "side", "padtop", "climb", "route", "far" };
 
 static void IGX_AnchorTry(igx_t *x, float pitch, float yaw, float mind, int cls)
 {
@@ -869,10 +964,17 @@ static void IGX_AnchorTry(igx_t *x, float pitch, float yaw, float mind, int cls)
 	vec3_t ang, dir, end, d;
 	bsp_trace_t tr;
 
+	float reach = 900, fly = LibVarValue("ig_hookfly", "1600");
+
 	if (x->numanchors >= PLAN_MAXANCH) return;
+	/* at a drop, only as far as the hook flies in ig_planhookmaxfly (0.6) s (climbs aside): LMCTF's
+	 * 800 u/s took 0.9 s to a wall 700 out, the bot falling all the while (Billy,
+	 * q2ctf1 spot 2, 2026-11-29); OSP's 1600 reaches the 900 anyway */
+	if ((x->hookonly == 2 || x->dropseq) && cls != IGA_CLIMB && fly * LibVarValue("ig_planhookmaxfly", "0.6") < reach)	/* a drop's hooks: on the ground too, a hook fired off a jump flies while airborne (a cap on every hook cost q2ctf1 320 -> 287 u/s) */
+		reach = fly * LibVarValue("ig_planhookmaxfly", "0.6");
 	VectorSet(ang, pitch, yaw, 0);
 	AngleVectors(ang, dir, NULL, NULL);
-	VectorMA(bs->eye, 900, dir, end);
+	VectorMA(bs->eye, reach, dir, end);
 	BotAI_Trace(&tr, bs->eye, NULL, NULL, end, bs->entitynum, CONTENTS_SOLID | CONTENTS_LAVA | CONTENTS_SLIME);
 	if (tr.fraction >= 1 || tr.startsolid) return;
 	if (tr.contents & (CONTENTS_LAVA | CONTENTS_SLIME)) return;
@@ -881,7 +983,7 @@ static void IGX_AnchorTry(igx_t *x, float pitch, float yaw, float mind, int cls)
 	if (VectorLength(d) < mind) return;
 	/* a slingshot hooks the floor ahead, or a far wall: a wall at a
 	 * corridor's end or turn 400 units out was most of q2rdm4's random wall hooks (575 of 898 slingshots there) */
-	if (cls == IGA_SLING && tr.plane.normal[2] <= 0.7f && !(x->nearonly && tr.plane.normal[2] < -0.7f) && VectorLength(d) < 600) return;	/* IG-47: a lip ceiling is fine */
+	if (cls == IGA_SLING && tr.plane.normal[2] <= 0.7f && !(x->nearonly && tr.plane.normal[2] < -0.7f) && VectorLength(d) < 600 * (fly < 1600 ? fly / 1600 : 1)) return;	/* IG-47: a lip ceiling is fine; the far wall scaled by the hook's speed */
 	/* IG-47: a momentum jump ahead -- no hook past its take-off: the speed comes
 	 * from a slingshot on this side, let go before the edge, then the jump (Billy:
 	 * a pull straight across to the far wall is predictable) */
@@ -946,6 +1048,104 @@ static float IGX_WallParallel(igx_t *x, float baseyaw)
 	return baseyaw;
 }
 
+/* Hooks at where the bot is going, not the route's next turn (Billy's q2ctf1
+ * flag runs, 2026-11-29): from the red shaft's top he hooks 34 degrees up
+ * toward the flag, over the upper level, where the route turns north to the
+ * stairs; the anchors around the route's direction never offered it, and the
+ * bots ran the stairs, 0.6 s slower. Aimed at the route's far points (400 to
+ * ig_planfardist 1200 units of route on, the farthest few) and the goal, up
+ * 8, 20 and 35 degrees; the simulation proves or rules out each. */
+static void IGX_FarAnchors(igx_t *x)
+{
+	static const float farpitch[3] = {-8, -20, -35};
+	bot_state_t *bs = x->bs;
+	vec3_t o, pts[4], d;
+	int area, k, j, tt, rn, np = 0;
+	float path = 0, maxd = LibVarValue("ig_planfardist", "1200");
+	aas_reachability_t r;
+
+	/* off until the planner prices fall damage: on q2ctf1 they took bots 316 -> 328 u/s
+	 * but fall damage 1.2 -> 3.9 hp/min and hooks 6.0 -> 8.5/min (2026-11-29) */
+	if (!LibVarValue("ig_planfar", "0")) return;
+	VectorCopy(bs->origin, o);
+	area = AAS_PointAreaNum(o);
+	for (k = 0; k < 12 && area > 0 && area != x->goalarea && path < maxd; k++) {
+		if (!AAS_AreaRouteToGoalArea(area, o, x->goalarea, x->tfl, &tt, &rn) || !rn) break;
+		AAS_ReachabilityFromNum(rn, &r);
+		path += Distance(o, r.start) + Distance(r.start, r.end);
+		if (path >= 400 && Distance(bs->origin, r.end) >= 300) {	/* keep the farthest three */
+			if (np < 3) { VectorCopy(r.end, pts[np]); np++; }
+			else { VectorCopy(pts[1], pts[0]); VectorCopy(pts[2], pts[1]); VectorCopy(r.end, pts[2]); }
+		}
+		VectorCopy(r.end, o);
+		area = r.areanum;
+	}
+	if (Distance(bs->origin, x->goalorg) < maxd && Distance(bs->origin, x->goalorg) > 300) { VectorCopy(x->goalorg, pts[np]); np++; }
+	for (k = 0; k < np && x->numanchors < PLAN_MAXANCH; k++) {
+		float yaw;
+		VectorSubtract(pts[k], bs->eye, d);
+		yaw = atan2(d[1], d[0]) * 180 / M_PI;
+		for (j = 0; j < 3; j++) IGX_AnchorTry(x, farpitch[j], yaw, 200, IGA_FAR);
+	}
+}
+
+/* Grappling down (Billy, 2026-11-29): a drop that hurts is taken on the hook --
+ * CTF's grapple spares a landing made pulled or just let go, and LMCTF's pull
+ * eases in near the anchor. Anchors at the floor below the route's next drop
+ * (its landing, and a body length on), and, falling, at the floor below and
+ * ahead. Only where the mode has fall damage; the simulation prices the rest. */
+static void IGX_DropAnchors(igx_t *x, const vec3_t routedir)
+{
+	bot_state_t *bs = x->bs;
+	float baseyaw = atan2(routedir[1], routedir[0]) * 180 / M_PI;
+
+	if (!LibVarValue("ig_plandrop", "1")) return;
+	if (bs->cur_ps.groundEntityNum == ENTITYNUM_NONE && bs->cur_ps.velocity[2] < -150) {
+		IGX_AnchorTry(x, 89, baseyaw, 64, IGA_ROUTE);
+		IGX_AnchorTry(x, 60, baseyaw, 64, IGA_ROUTE);
+		return;
+	}
+	{	/* the ceiling over the drop: for the bot that fancies it (ig_plandropceilchance) */
+		int j, before;
+		static const float ceilpitch[2] = {-50, -70};
+		for (j = 0; j < 2; j++) {
+			before = x->numanchors;
+			IGX_AnchorTry(x, ceilpitch[j], baseyaw, 96, IGA_ROUTE);
+			if (x->numanchors > before && x->anchornz[before] >= -0.7f) x->numanchors = before;	/* a ceiling only */
+		}
+	}
+	{
+		vec3_t o, d, ang, p2;
+		int area = AAS_PointAreaNum(bs->origin), k, tt, rn, tv;
+		float path = 0;
+		aas_reachability_t r;
+
+		VectorCopy(bs->origin, o);
+		for (k = 0; k < 4 && area > 0 && area != x->goalarea && path < 400; k++) {
+			if (!AAS_AreaRouteToGoalArea(area, o, x->goalarea, x->tfl, &tt, &rn) || !rn) return;
+			AAS_ReachabilityFromNum(rn, &r);
+			tv = r.traveltype & TRAVELTYPE_MASK;
+			path += Distance(o, r.start);
+			if ((tv == TRAVEL_WALKOFFLEDGE || tv == TRAVEL_JUMP) && r.start[2] - r.end[2] > LibVarValue("ig_plandropmin", "150")) {
+				int j;
+				for (j = 0; j < 2; j++) {
+					VectorCopy(r.end, p2);
+					if (j) { VectorSubtract(r.end, r.start, d); d[2] = 0; VectorNormalize(d); VectorMA(p2, 48, d, p2); }
+					p2[2] -= 20;	/* the floor, not the standing point */
+					VectorSubtract(p2, bs->eye, d);
+					vectoangles(d, ang);
+					if (ang[PITCH] > 180) ang[PITCH] -= 360;
+					IGX_AnchorTry(x, ang[PITCH], ang[YAW], 64, IGA_ROUTE);
+				}
+				return;
+			}
+			path += Distance(r.start, r.end);
+			VectorCopy(r.end, o);
+			area = r.areanum;
+		}
+	}
+}
+
 static void IGX_Anchors(igx_t *x, const vec3_t routedir)
 {
 	/* + is down. From the eye on the ground (46 up) 12 down meets the floor
@@ -979,6 +1179,7 @@ static void IGX_Anchors(igx_t *x, const vec3_t routedir)
 		IGX_AnchorTry(x, ang[PITCH], ang[YAW], 48, IGA_CLIMB);
 		if (x->numanchors > before && Distance(x->anchors[before], x->climbanch[i]) > 32) x->numanchors = before;	/* the hook would bite elsewhere */
 	}
+	IGX_FarAnchors(x);
 	/* IG-47, Billy's slingshot before a momentum jump (ztn2dm3, 5 tries
 	 * 2026-11-27): in the air at 110-290 u/s he hooks the floor at the very lip
 	 * of the ledge, 120-200 units out and 20-35 degrees down, holds 1-2 frames,
@@ -999,6 +1200,55 @@ static void IGX_Anchors(igx_t *x, const vec3_t routedir)
 			}
 		x->nearonly = 0;
 	}
+}
+
+/* Water and ladders (ig_planwater, Billy 2026-11-29, q2ctf1): bots swam
+ * everywhere under water -- 115 trips to the red armour, one hook -- and took
+ * the ladder out of the pipes. Hooks along the route ahead: aimed at the
+ * route's own points (each step's end, up to ig_planwaterdist 1000 units of
+ * route), at the goal, and a ladder's or water jump's top raised a body's
+ * height, so the pull carries the bot over the edge. An anchor counts only
+ * where the line reaches the point: the hook bites beyond it, not on a wall in
+ * between. Returns whether the route ahead swims or climbs. */
+static int IGX_RouteAnchors(igx_t *x, int add)
+{
+	bot_state_t *bs = x->bs;
+	vec3_t o, pts[16];
+	int area, k, tt, rn, tv, wet = 0, np = 0;
+	float path = 0, maxd = LibVarValue("ig_planwaterdist", "1000");
+	aas_reachability_t r;
+
+	VectorCopy(bs->origin, o);
+	area = AAS_PointAreaNum(o);
+	for (k = 0; k < 10 && area > 0 && area != x->goalarea && path < maxd; k++) {
+		if (!AAS_AreaRouteToGoalArea(area, o, x->goalarea, x->tfl, &tt, &rn) || !rn) break;
+		AAS_ReachabilityFromNum(rn, &r);
+		tv = r.traveltype & TRAVELTYPE_MASK;
+		if (tv == TRAVEL_SWIM || tv == TRAVEL_WATERJUMP || tv == TRAVEL_LADDER) wet = 1;
+		path += Distance(o, r.start) + Distance(r.start, r.end);
+		if (np < 15) { VectorCopy(r.end, pts[np]); np++; }	/* VectorCopy is a macro: no np++ inside */
+		if ((tv == TRAVEL_LADDER || tv == TRAVEL_WATERJUMP || tv == TRAVEL_JUMP) && np < 15) {
+			VectorCopy(r.end, pts[np]); pts[np][2] += 48; np++;
+		}
+		VectorCopy(r.end, o);
+		area = r.areanum;
+	}
+	if (area == x->goalarea && np < 16 && Distance(bs->origin, x->goalorg) < maxd) { VectorCopy(x->goalorg, pts[np]); np++; }
+	if (!add || (!wet && !x->hookonly)) return wet;
+	for (k = 0; k < np && x->numanchors < PLAN_MAXANCH; k++) {
+		vec3_t d, ang;
+		float dist;
+		int before = x->numanchors;
+
+		VectorSubtract(pts[k], bs->eye, d);
+		dist = VectorLength(d);
+		if (dist < 120 || dist > 900) continue;
+		vectoangles(d, ang);
+		if (ang[PITCH] > 180) ang[PITCH] -= 360;
+		IGX_AnchorTry(x, ang[PITCH], ang[YAW], 120, IGA_ROUTE);
+		if (x->numanchors > before && Distance(x->anchors[before], bs->eye) < dist - 48) x->numanchors = before;	/* bites short of it */
+	}
+	return wet;
 }
 
 /* Billy's pad trick (recorded 2026-11-25, q2rdm11: a jump pad, then a hook, then strafe jumps to cross the map fast): the vertical pad throws him
@@ -1030,6 +1280,8 @@ static float IGX_ClassMul(int cls)
 {
 	if (cls == IGA_PADTOP) return LibVarValue("ig_planpadmul", "0.3");
 	if (cls == IGA_CLIMB) return LibVarValue("ig_planclimbmul", "0.2");
+	if (cls == IGA_ROUTE) return LibVarValue("ig_planroutemul", "0.5");
+	if (cls == IGA_FAR) return LibVarValue("ig_planfarmul", "1");
 	return cls == IGA_SLING ? LibVarValue("ig_planslingmul", "0.3") :
 		   cls == IGA_UP ? LibVarValue("ig_planupmul", "1") : LibVarValue("ig_plansidemul", "2");
 }
@@ -1078,6 +1330,10 @@ int IG_Plan(bot_state_t *bs, bot_goal_t *goal, bot_moveresult_t *mr)
 
 	if (c >= 0 && c < MAX_CLIENTS) IGX_NewMapCheck(c);
 	if (!IG_PlanOn() || c < 0 || c >= MAX_CLIENTS || BotIsDead(bs) || !goal || !goal->areanum) return 0;
+	{	/* water and ladders: route hooks only, when there is a hook (ig_planwater) */
+	/* not IG_CanFireHook: just after a fire it waits, and a hooked bot handed to
+	 * the stock ladder climb hung on its hook for a minute (q2ctf1) */
+	int hookonly = 0, planwater = LibVarValue("ig_planwater", "1") && LibVarValue("bot_grapple", "0");
 	/* on a ladder the ladder travel climbs (it faces the ladder, ig_ladder): the
 	 * planner took the bot for airborne and air-strafed it, the view swinging
 	 * left and right up q2ctf1's ladders (ig_planladder 0 = as before) */
@@ -1085,16 +1341,40 @@ int IG_Plan(bot_state_t *bs, bot_goal_t *goal, bot_moveresult_t *mr)
 		vec3_t o; int la;
 		VectorCopy(bs->cur_ps.origin, o);
 		la = AAS_PointAreaNum(o);
-		if (la > 0 && AAS_AreaLadder(la)) return 0;
+		if (la > 0 && AAS_AreaLadder(la)) { if (!planwater) return 0; hookonly = 1; }
 		/* ...and lining up for one: the route's next step a ladder starting near */
 		if (la > 0) {
 			int tt2, rn2;
 			aas_reachability_t lr;
 			if (AAS_AreaRouteToGoalArea(la, o, goal->areanum, bs->tfl, &tt2, &rn2) && rn2) {
 				AAS_ReachabilityFromNum(rn2, &lr);
-				if ((lr.traveltype & TRAVELTYPE_MASK) == TRAVEL_LADDER && Distance(o, lr.start) < LibVarValue("ig_planladderdist", "200"))
-					return 0;
+				if ((lr.traveltype & TRAVELTYPE_MASK) == TRAVEL_LADDER && Distance(o, lr.start) < LibVarValue("ig_planladderdist", "200")) {
+					if (!planwater) return 0;
+					hookonly = 1;
+				}
 			}
+		}
+	}
+	if (planwater && (AAS_PointContents(bs->origin) & CONTENTS_WATER)) hookonly = 1;
+	if (planwater && !hookonly) {
+		int mt = mr->traveltype & TRAVELTYPE_MASK;
+		if (mt == TRAVEL_SWIM || mt == TRAVEL_WATERJUMP || mt == TRAVEL_LADDER) hookonly = 1;
+	}
+	/* a drop that hurts (Billy, 2026-11-29: same routes, but grapple down to the
+	 * ground instead of falling): the route's walk off a ledge or jump down, or
+	 * already falling hard -- the stock move handed the whole drop to the fall.
+	 * Hooks at the floor below against the stock drop priced with its damage */
+	if (!hookonly && LibVarValue("ig_plandrop", "1") && LibVarValue("bot_grapple", "0")) {
+		int mt = mr->traveltype & TRAVELTYPE_MASK;
+		float hs = sqrt(bs->cur_ps.velocity[0] * bs->cur_ps.velocity[0] + bs->cur_ps.velocity[1] * bs->cur_ps.velocity[1]);
+		/* fast already: fly it -- forcing a hook on a carrier at speed cost it (q2ctf1 344 -> 309 u/s) */
+		if (hs >= LibVarValue("ig_plandropspeed", "400") && !igp_state[c].dropseq) ;	/* (a drop begun on the hook stays one till down) */
+		else if (mt == TRAVEL_WALKOFFLEDGE || mt == TRAVEL_JUMP) hookonly = 2;
+		else if (bs->cur_ps.groundEntityNum == ENTITYNUM_NONE && bs->cur_ps.velocity[2] < -150) {
+			/* falling: only over a real drop -- the way down from every hop is not one, and
+			 * handing those to the stock move took the planner's air steering away
+			 * (q2ctf1: carriers 343 -> 294 u/s) */
+			hookonly = 3;	/* decided with the fall simulated, once x is set (IGX_DropAhead) */
 		}
 	}
 	igp_lastplan[c] = FloatTime();
@@ -1109,9 +1389,14 @@ int IG_Plan(bot_state_t *bs, bot_goal_t *goal, bot_moveresult_t *mr)
 	igp_state[c].setmove = 0;
 	Com_Memset(&x, 0, sizeof(x));
 	x.bs = bs;
+	x.hookonly = hookonly;
+	if (x.hookonly == 3) x.hookonly = 0;	/* the fall's own test comes below, once the goal is known */
+	x.fallcheck = hookonly == 3;
+	}
 	x.goalarea = goal->areanum;
 	x.goal = goal;
 	VectorCopy(goal->origin, x.goalorg);
+	if (x.fallcheck && IGX_DropAhead(&x)) x.hookonly = 2;	/* falling, and the fall lands well below: a drop */
 	x.tfl = bs->tfl | IG_FastJumpTfl(bs->client, bs->cur_ps.velocity);	/* IG-47 */
 	/* IG-47: the planner plans with momentum jumps from ig_fastjumpplan u/s
 	 * (250, Billy's ztn2dm3 ledge: 0 = only when the route has them), so it builds the speed toward
@@ -1176,19 +1461,41 @@ int IG_Plan(bot_state_t *bs, bot_goal_t *goal, bot_moveresult_t *mr)
 	}
 	ground = bs->cur_ps.groundEntityNum != ENTITYNUM_NONE;
 	ours = igp_state[c].active || (x.hook && igp_state[c].hookout);
-	if (!x.hook) igp_state[c].hookout = 0;
+	/* a pull that goes nowhere: let go. Slash hung 6 minutes on a route hook at
+	 * q2ctf1's red pipe mouth, wedged against its lip (2026-11-29): the
+	 * simulation had the pull moving him, so every think held on, and the stuck
+	 * watchdog spares a hooked bot. Still under ig_planhookstuck (0.6) s */
+	if (x.hook == 2 && igp_state[c].hookout && VectorLength(bs->cur_ps.velocity) < 30) {
+		if (!igp_state[c].hookstill || igp_state[c].hookstill > FloatTime()) igp_state[c].hookstill = FloatTime();
+		else if (FloatTime() - igp_state[c].hookstill > LibVarValue("ig_planhookstuck", "0.6")) {
+			BotAI_Print(PRT_MESSAGE, "ig: hook stuck %d let go at %.0f %.0f %.0f after %.1f s\n", c, bs->origin[0], bs->origin[1], bs->origin[2], FloatTime() - igp_state[c].hookstill);
+			trap_EA_Command(c, LibVarGetString("cmd_grappleoff"));
+			igp_state[c].hookout = 0;
+			igp_state[c].active = 0;
+			igp_state[c].hookstill = 0;
+			return 0;
+		}
+	} else igp_state[c].hookstill = 0;
+	if (!x.hook) { igp_state[c].hookout = 0; igp_state[c].holdland = 0; }
 	if (ground && !x.hook) igp_state[c].active = 0;
 	/* landed since the last think with a landing hop pending: hop now, at
 	 * most one 50 ms step late (a let-go just above the floor lands inside
 	 * the let-go's own think) -- then it is done */
 	groundhop = ground && igp_state[c].landhop && !x.hook;
 	if (ground) igp_state[c].landhop = 0;
+	if (ground && !x.hook) igp_state[c].dropseq = 0;
+	if (x.hookonly != 2 && !igp_state[c].dropseq) igp_state[c].dropdice = 0;	/* a new drop rolls again */
+	else if (x.hookonly == 2 && !igp_state[c].dropdice) {
+		igp_state[c].dropdice = 1;
+		igp_state[c].dropceil = random() < LibVarValue("ig_plandropceilchance", "0.2");
+	}
+	x.dropseq = igp_state[c].dropseq && !ground;
 	if (ground) igp_state[c].padfired = 0;
 
 	/* IG-40 climbs: a grapple route within reach on the route, climbed by the planner */
 	IGX_FindClimb(&x, bs->origin);
 	/* what the planner does not plan: the stock movement's */
-	if (!igp_padmode && !ours && (((mr->traveltype & TRAVELTYPE_MASK) != TRAVEL_WALK &&
+	if (!igp_padmode && !ours && !x.hookonly && (((mr->traveltype & TRAVELTYPE_MASK) != TRAVEL_WALK &&
 								   !(x.climbrn && (mr->traveltype & TRAVELTYPE_MASK) == TRAVEL_GRAPPLEHOOK)) ||
 				  (mr->flags & (MOVERESULT_MOVEMENTVIEWSET | MOVERESULT_WAITING | MOVERESULT_ONTOPOFOBSTACLE)))) {
 		if (trap_Cvar_VariableIntegerValue("ig_plandebug") == 2)
@@ -1200,7 +1507,9 @@ int IG_Plan(bot_state_t *bs, bot_goal_t *goal, bot_moveresult_t *mr)
 			BotAI_Print(PRT_MESSAGE, "iglh %d stepped back: a hook not ours, sticky %d\n", c, igp_state[c].landhop);
 		return 0;
 	}
-	if (AAS_PointContents(bs->origin) & (CONTENTS_WATER | CONTENTS_LAVA | CONTENTS_SLIME)) return 0;
+	if (AAS_PointContents(bs->origin) & (CONTENTS_LAVA | CONTENTS_SLIME)) return 0;
+	if (!x.hookonly && (AAS_PointContents(bs->origin) & CONTENTS_WATER)) return 0;
+	if (x.hookonly && !x.hook && !ours && !x.canfire) return 0;
 
 	IGX_Start(&x, &pm);
 	if (igp_padmode) {		/* a pad flight: the route from where the pad lands it */
@@ -1229,7 +1538,7 @@ int IG_Plan(bot_state_t *bs, bot_goal_t *goal, bot_moveresult_t *mr)
 
 	/* the options from here */
 #define OPT(K, H, J0, A, F, R, L) do { if (n < PLAN_MAXOPT) { igopt_t *o_ = &opts[n++]; o_->kind = K; o_->hop = H; o_->hookmul = 1; o_->landhop = 0; o_->wallhit = 0; \
-	o_->jump0 = J0; o_->anchor = A; o_->fire = F; o_->relafter = R; o_->letgo = L; } } while (0)
+	o_->jump0 = J0; o_->anchor = A; o_->fire = F; o_->relafter = R; o_->letgo = L; o_->holdland = 0; } } while (0)
 	if (x.hook) {
 		/* a hook of ours still flying, just fired: held until it bites (Billy
 		 * commits; the bots let go of 40% of their lip slingshots before the
@@ -1245,12 +1554,24 @@ int IG_Plan(bot_state_t *bs, bot_goal_t *goal, bot_moveresult_t *mr)
 		if (reach > commit && reach < 2) commit = reach;
 		int committed = x.hook == 1 && igp_state[c].hookout &&
 						FloatTime() - igp_state[c].firetime < commit && FloatTime() >= igp_state[c].firetime;
+		/* a grapple-down of ours (Billy's three): hold it until down, then let go */
+		if (igp_state[c].hookout && igp_state[c].holdland) {
+			if (ground) {
+				trap_EA_Command(c, LibVarGetString("cmd_grappleoff"));
+				igp_state[c].hookout = 0;
+				igp_state[c].holdland = 0;
+				igp_state[c].active = 0;
+				return 0;
+			}
+			committed = 1;	/* no let-go options */
+		}
 		if (!committed) {
 			OPT(PO_LETGO, 0, 0, -1, -1, 0, 1);
 			{ OPT(PO_LANDHOP, 0, 0, -1, -1, 0, 1); opts[n - 1].landhop = 1; }	/* let go, hop the landing */
 			OPT(PO_LETGOHOP, 1, 0, -1, -1, 0, 1);
 		}
-		for (k = 1; k <= 4; k++) OPT(PO_HOLD, 0, 0, -1, -1, k * k == 16 ? 8 : k, 0);	/* 1, 2, 3, 8 thinks */
+		if (igp_state[c].hookout && igp_state[c].holdland) { OPT(PO_HOLD, 0, 0, -1, -1, 0, 0); opts[n - 1].holdland = 1; }
+		else for (k = 1; k <= 4; k++) OPT(PO_HOLD, 0, 0, -1, -1, k * k == 16 ? 8 : k, 0);	/* 1, 2, 3, 8 thinks */
 		/* T3, the pull hop: hop off the floor while the hook drags (friction eats the pull) */
 		if (ground) for (k = 2; k <= 3; k++) OPT(PO_HOLDHOP, 1, 0, -1, -1, k, 0);
 	} else {
@@ -1258,17 +1579,42 @@ int IG_Plan(bot_state_t *bs, bot_goal_t *goal, bot_moveresult_t *mr)
 		 * ground accelerates faster than the air), yet scored near the run and was
 		 * picked now and then -- after a respawn, say. On the ground, hops only
 		 * when already moving (ig_planhopmin u/s across, default 250). */
-		int hopok = !igp_padmode && (!ground || IGX_HSpeed(bs) >= LibVarValue("ig_planhopmin", "250"));
+		int hopok = !igp_padmode && !x.hookonly && (!ground || IGX_HSpeed(bs) >= LibVarValue("ig_planhopmin", "250"));
 
 		OPT(PO_RUN, 0, 0, -1, -1, 0, 0);
 		if (hopok) OPT(PO_HOP, 1, ground, -1, -1, 0, 0);
-		if ((!ground || groundhop) && (hopok || (igp_padmode && igp_state[c].padfired))) { OPT(PO_LANDHOP, 0, 0, -1, -1, 0, 0); opts[n - 1].landhop = 1; }	/* hop the (next) landing; after a pad-top slingshot too */
-		/* flicked onto an anchor last think: it can go now */
+		if (!x.hookonly && (!ground || groundhop) && (hopok || (igp_padmode && igp_state[c].padfired))) { OPT(PO_LANDHOP, 0, 0, -1, -1, 0, 0); opts[n - 1].landhop = 1; }	/* hop the (next) landing; after a pad-top slingshot too */
+		/* flicked onto an anchor last think: it can go now (a grapple-down stays one) */
 		if (igp_state[c].anchorset && FloatTime() - igp_state[c].flicktime < 0.15f &&
 			FloatTime() - igp_state[c].flicktime > 0.001f && x.canfire) {
-			{ OPT(PO_FIRE, 0, 0, -1, 0, 3, 0); opts[n - 1].hookmul = IGX_ClassMul(igp_state[c].anchorclass); opts[n - 1].landhop = x.slinghop; }
+			{ OPT(PO_FIRE, 0, 0, -1, 0, igp_state[c].flickhold ? 0 : 3, 0); opts[n - 1].hookmul = IGX_ClassMul(igp_state[c].anchorclass);
+			  opts[n - 1].landhop = igp_state[c].flickhold ? 0 : x.slinghop; opts[n - 1].holdland = igp_state[c].flickhold; }
 		}
-		if (igp_padmode) {
+		if (x.hookonly) {	/* water or a ladder: the stock swim or climb, or a hook along the route; a drop: hooks down */
+			x.numanchors = 0;
+			if (x.hookonly == 2 && !IGX_DropAhead(&x)) { igp_state[c].active = 0; return 0; }	/* no real drop: as before */
+			if (x.hookonly == 1 && x.canfire) IGX_RouteAnchors(&x, 1);
+			{	int nr = x.numanchors, ns = 0;
+				for (i = 0; i < nr; i++)
+					for (k = 0; k < 3; k++) { OPT(PO_SLING, 0, 0, i, 1, k == 0 ? 3 : k == 1 ? 8 : 15, 0); opts[n - 1].hookmul = IGX_ClassMul(x.anchorclass[i]); }
+				/* a drop (Billy, spot 2 of his q2ctf1 demo): always on the hook somewhere --
+				 * a slingshot to a wall ahead, or a jump off and a grapple-down */
+				if (x.hookonly == 2 && x.canfire) {
+					IGX_Anchors(&x, routedir);
+					ns = x.numanchors;
+					for (i = nr; i < ns; i++) { OPT(PO_SLING, 0, ground, i, 1, 3, 0); opts[n - 1].hookmul = IGX_ClassMul(x.anchorclass[i]); opts[n - 1].landhop = x.slinghop; }
+				} else ns = nr;
+				if (x.canfire && (x.hookonly == 2 || IGX_DropAhead(&x))) IGX_DropAnchors(&x, routedir);	/* down a shaft too */
+				for (i = ns; i < x.numanchors; i++) {	/* grapple-downs: held through the landing; off a jump too */
+					if (x.anchornz[i] < -0.7f) {	/* the ceiling over it: a slingshot, let go to fly on */
+						OPT(PO_SLING, 0, ground, i, 1, 3, 0); opts[n - 1].hookmul = IGX_ClassMul(x.anchorclass[i]); opts[n - 1].landhop = x.slinghop;
+						continue;
+					}
+					OPT(PO_SLING, 0, 0, i, 1, 0, 0); opts[n - 1].hookmul = IGX_ClassMul(x.anchorclass[i]); opts[n - 1].holdland = 1;
+					if (ground) { OPT(PO_SLING, 0, 1, i, 1, 0, 0); opts[n - 1].hookmul = IGX_ClassMul(x.anchorclass[i]); opts[n - 1].holdland = 1; }
+				}
+			}
+		} else if (igp_padmode) {
 			/* the top of the arc, once a flight (Billy fired falling at 214) */
 			if (x.canfire && !igp_state[c].padfired && bs->cur_ps.velocity[2] < LibVarValue("ig_planpadtopvz", "150")) {
 				IGX_PadAnchors(&x, routedir, igp_padtoland, igp_padroute);
@@ -1276,8 +1622,21 @@ int IG_Plan(bot_state_t *bs, bot_goal_t *goal, bot_moveresult_t *mr)
 					{ OPT(PO_SLING, 0, 0, i, 1, 3, 0); opts[n - 1].hookmul = IGX_ClassMul(x.anchorclass[i]); opts[n - 1].landhop = x.slinghop; }
 			}
 		} else if (x.canfire) {
+			int nland;
+
 			IGX_Anchors(&x, routedir);
-			for (i = 0; i < x.numanchors; i++) {
+			nland = x.numanchors;
+			IGX_RouteAnchors(&x, 1);		/* the route ahead swims or climbs: hooks along it too */
+			for (i = nland; i < x.numanchors; i++)
+				{ OPT(PO_SLING, 0, ground, i, 1, 8, 0); opts[n - 1].hookmul = IGX_ClassMul(x.anchorclass[i]); }
+			{	int nd = x.numanchors;	/* a drop ahead: grapple-downs, held through the landing */
+				IGX_DropAnchors(&x, routedir);
+				for (i = nd; i < x.numanchors; i++) {
+					if (x.anchornz[i] < -0.7f) { OPT(PO_SLING, 0, ground, i, 1, 3, 0); opts[n - 1].hookmul = IGX_ClassMul(x.anchorclass[i]); opts[n - 1].landhop = x.slinghop; continue; }
+					OPT(PO_SLING, 0, ground, i, 1, 0, 0); opts[n - 1].hookmul = IGX_ClassMul(x.anchorclass[i]); opts[n - 1].holdland = 1;
+				}
+			}
+			for (i = 0; i < nland; i++) {
 				OPT(PO_SLING, 0, ground, i, 1, 3, 0); opts[n - 1].hookmul = IGX_ClassMul(x.anchorclass[i]); opts[n - 1].landhop = x.slinghop;
 				/* IG-47, Billy's lip slingshot (ztn2dm3, 2026-11-28): a bite held
 				 * one frame, let go at 943 u/s 130 units short of the anchor */
@@ -1293,6 +1652,15 @@ int IG_Plan(bot_state_t *bs, bot_goal_t *goal, bot_moveresult_t *mr)
 		VectorCopy(x.lastview, keepview);
 		IGX_Simulate(&x, &opts[i]);
 		VectorCopy(keepview, x.lastview);
+		/* water or a ladder: "run" is the stock swim or climb, which the
+		 * simulation does not fly -- priced by the route's own time from here */
+		if (x.hookonly && opts[i].kind == PO_RUN) {
+			int sa = AAS_PointAreaNum(bs->origin), stt = sa == x.goalarea ? 1 : sa > 0 ? AAS_AreaTravelTimeToGoalArea(sa, bs->origin, x.goalarea, x.tfl) : 0;
+
+			opts[i].ok = stt > 0;
+			if (x.hookonly == 2) opts[i].cost = stt * 0.01f - LibVarValue("ig_plandropmargin", "0.1") + IGX_FallPrice(&x, IGX_StockDropDamage(&x));
+			else opts[i].cost = stt * 0.01f - LibVarValue("ig_planwatermargin", "0.3");
+		}
 		if (!opts[i].ok) continue;
 		/* the option under way gets the benefit of the doubt */
 		/* a bot that snapped its view onto a spot hooks it: flicks that came
@@ -1301,6 +1669,14 @@ int IG_Plan(bot_state_t *bs, bot_goal_t *goal, bot_moveresult_t *mr)
 		 * travelling half, which the old slingshot step did and the planner
 		 * had dropped -- the urge waited for the next fight instead) */
 		if (urge && (opts[i].kind == PO_SLING || opts[i].kind == PO_FIRE)) opts[i].cost -= 0.5f;
+		/* a grapple-down is worth its controlled landing, not only its time (Billy's
+		 * three on q2ctf1 were ~0.2 s slower than falling): ig_plandropbonus s */
+		if (opts[i].holdland && !x.hook) opts[i].cost -= LibVarValue("ig_plandropbonus", "0.2");
+		/* now and then a ceiling hook off the drop (Billy, spot 2), its follow-up held to the
+		 * drop's reach: one drop in ig_plandropceilchance (0.2) the bot fancies the ceiling,
+		 * which is slower here (3.8 s against 1.7 for the floor), so the edge is large */
+		if (x.hookonly == 2 && !x.hook && igp_state[c].dropceil && opts[i].kind == PO_SLING && opts[i].anchor >= 0 && x.anchornz[opts[i].anchor] < -0.7f)
+			opts[i].cost -= LibVarValue("ig_plandropceil", "2.5");
 		if (opts[i].kind == PO_FIRE) opts[i].cost -= PLAN_COMMIT;
 		/* a landing hop decided (every let-go decides one) is a promise too,
 		 * kept through the simulation: forced presses instead doubled the
@@ -1318,12 +1694,23 @@ int IG_Plan(bot_state_t *bs, bot_goal_t *goal, bot_moveresult_t *mr)
 			best = i;
 		}
 	}
-	if (trap_Cvar_VariableIntegerValue("ig_plandebug") == 5 && !ground && IGX_HSpeed(bs) >= 500) {	/* every option, flying fast */
+	if (x.hookonly == 2 && !x.hook && LibVarValue("ig_plandropalways", "1")) {	/* a drop: the walk-off only if no hook works */
+		int anyhook = 0;
+		for (i = 0; i < n; i++) if (opts[i].ok && (opts[i].kind == PO_SLING || opts[i].kind == PO_FIRE)) anyhook = 1;
+		if (anyhook) {
+			best = -1; bestcost = 1e9f;
+			for (i = 0; i < n; i++) {
+				if (opts[i].kind == PO_RUN) opts[i].ok = 0;
+				if (opts[i].ok && opts[i].cost < bestcost) { bestcost = opts[i].cost; best = i; }
+			}
+		}
+	}
+	if ((trap_Cvar_VariableIntegerValue("ig_plandebug") == 5 && !ground && IGX_HSpeed(bs) >= 500) || trap_Cvar_VariableIntegerValue("ig_plandebug") == 6) {	/* every option, flying fast (6: always) */
 		BotAI_Print(PRT_MESSAGE, "igopts %d at %.0f %.0f %.0f v %.0f n %d best %d:", c, bs->origin[0], bs->origin[1], bs->origin[2], IGX_HSpeed(bs), n, best);
 		for (i = 0; i < n; i++)
 			if (opts[i].anchor >= 0)
-				BotAI_Print(PRT_MESSAGE, " %s@%.0f,%.0f,%.0f=%s%.2f", po_names[opts[i].kind], x.anchors[opts[i].anchor][0], x.anchors[opts[i].anchor][1], x.anchors[opts[i].anchor][2], opts[i].ok ? "" : "X", opts[i].cost);
-			else BotAI_Print(PRT_MESSAGE, " %s=%s%.2f", po_names[opts[i].kind], opts[i].ok ? "" : "X", opts[i].cost);
+				BotAI_Print(PRT_MESSAGE, " %s/%s@%.0f,%.0f,%.0f(p%.0f,r%d)=%s%.2f/d%.0f", po_names[opts[i].kind], iga_names[x.anchorclass[opts[i].anchor]], x.anchors[opts[i].anchor][0], x.anchors[opts[i].anchor][1], x.anchors[opts[i].anchor][2], x.anchorview[opts[i].anchor][PITCH], opts[i].relafter, opts[i].ok ? "" : "X", opts[i].cost, opts[i].falldmg);
+			else BotAI_Print(PRT_MESSAGE, " %s=%s%.2f/d%.0f", po_names[opts[i].kind], opts[i].ok ? "" : "X", opts[i].cost, opts[i].falldmg);
 		BotAI_Print(PRT_MESSAGE, "\n");
 	}
 	if (trap_Cvar_VariableIntegerValue("ig_plandebug") == 2 && igp_state[c].anchorset && FloatTime() - igp_state[c].flicktime < 0.15f) {
@@ -1376,7 +1763,12 @@ int IG_Plan(bot_state_t *bs, bot_goal_t *goal, bot_moveresult_t *mr)
 	 * checks the jump at the start of each step, so a press that came in the
 	 * step that landed did not count, and "run" here went flat (262 of 4 maps'
 	 * flat landings had jump down). */
-	if ((!ground || groundhop) && IGX_HSpeed(bs) >= LibVarValue("ig_planairhopspeed", "300") && (opts[pick].kind == PO_RUN || opts[pick].kind == PO_LETGO) &&
+	/* water or a ladder, no hook of ours: anything but a hook is the stock move */
+	if (x.hookonly && !x.hook && opts[pick].kind != PO_SLING && opts[pick].kind != PO_FIRE) {
+		igp_state[c].active = 0;
+		return 0;
+	}
+	if (!x.hookonly && (!ground || groundhop) && IGX_HSpeed(bs) >= LibVarValue("ig_planairhopspeed", "300") && (opts[pick].kind == PO_RUN || opts[pick].kind == PO_LETGO) &&
 		x.turnahead < LibVarValue("ig_planturnhop", "100") &&		/* a sharp corner within the hop: land and turn (Billy) */
 		LibVarValue("ig_planairhop", "1")) {
 		int want_letgo = opts[pick].kind == PO_LETGO;
@@ -1459,6 +1851,7 @@ int IG_Plan(bot_state_t *bs, bot_goal_t *goal, bot_moveresult_t *mr)
 			VectorCopy(x.anchors[o->anchor], igp_state[c].anchor);
 			igp_state[c].anchorclass = x.anchorclass[o->anchor];
 			igp_state[c].anchornz = x.anchornz[o->anchor];
+			igp_state[c].flickhold = o->holdland;
 			igp_state[c].flicktime = FloatTime();
 			igp_state[c].anchorset = 1;
 		} else if (o->kind == PO_FIRE) {
@@ -1481,6 +1874,8 @@ int IG_Plan(bot_state_t *bs, bot_goal_t *goal, bot_moveresult_t *mr)
 			if (igp_state[c].anchorclass == IGA_CLIMB) igpc_fired[c] = 1;	/* IG-40 climbs */
 			IG_GrappleTravelNote(c);
 			igp_state[c].hookout = 1;
+			igp_state[c].holdland = o->holdland;
+			if (x.hookonly == 2) igp_state[c].dropseq = 1;
 			if (igp_padmode) { igp_state[c].padfired = 1; IG_PadDrillNoteTop(c); }
 			igp_state[c].anchorset = 0;
 			AngleVectors(x.lastview, igp_state[c].firedir, NULL, NULL);
@@ -1584,8 +1979,38 @@ static void IGX_NoStandingJump(bot_state_t *bs, bot_input_t *bi)
 	igp_state[c].landhop = 0;
 }
 
+/* Q2 ladders (ig_ladder): never hang on one. Quake II holds a player on a
+ * ladder who presses nothing, and the fight, escort and item-detour moves steer
+ * only sideways, which a ladder ignores: bots froze mid-ladder (q2ctf1, 12
+ * matches: 835 frozen thinks, two thirds alone -- retreating, fighting,
+ * escorting a teammate up the same ladder -- a third under another frozen
+ * bot). With no input on a ladder, keep climbing the way it last went, with
+ * jump (up) or crouch (down): Quake II climbs on those whatever the view, so a
+ * bot aiming at someone keeps its aim. */
+static float igl_lastvz[MAX_CLIENTS], igl_since[MAX_CLIENTS];
+static void IGX_LadderNoHang(bot_state_t *bs, bot_input_t *bi)
+{
+	int c = bs->client, area;
+	vec3_t o;
+
+	if (c < 0 || c >= MAX_CLIENTS || !LibVarValue("ig_ladder", "0")) return;
+	if (bs->cur_ps.groundEntityNum != ENTITYNUM_NONE) return;
+	VectorCopy(bs->cur_ps.origin, o);
+	area = AAS_PointAreaNum(o);
+	if (area <= 0 || !AAS_AreaLadder(area)) return;
+	if (fabs(bs->cur_ps.velocity[2]) > 50) { igl_lastvz[c] = bs->cur_ps.velocity[2]; igl_since[c] = 0; return; }	/* climbing */
+	/* not moving on it, whatever it presses (forward climbs only with the view
+	 * 15+ deg up or down: a bot aiming level hangs too); blocked a second that
+	 * way -- by a bot above, usually -- go the other way */
+	if (!igl_since[c] || igl_since[c] > FloatTime()) igl_since[c] = FloatTime();
+	else if (FloatTime() - igl_since[c] > LibVarValue("ig_ladderflip", "1")) { igl_lastvz[c] = -igl_lastvz[c] + (igl_lastvz[c] == 0 ? -1 : 0); igl_since[c] = FloatTime(); }
+	bi->actionflags &= ~(ACTION_JUMP | ACTION_CROUCH);
+	bi->actionflags |= igl_lastvz[c] < 0 ? ACTION_CROUCH : ACTION_JUMP;
+}
+
 void IG_PlanGuard(bot_state_t *bs, bot_input_t *bi)
 {
+	if (bs->client >= 0 && bs->client < MAX_CLIENTS && !BotIsDead(bs)) IGX_LadderNoHang(bs, bi);
 	if (bs->client >= 0 && bs->client < MAX_CLIENTS) IGX_InputCheck(bs, bi);	/* diagnostics */
 	if (IG_PlanOn() && bs->client >= 0 && bs->client < MAX_CLIENTS && !BotIsDead(bs)) IGX_NoStandingJump(bs, bi);
 	igx_t x;
@@ -1657,11 +2082,11 @@ static int IGX_EndUnsafe(igx_t *x, igpm_t *pm)
 	/* fly the fall out, up to 2.5 s: a pit's death zone is lava in the
 	 * navigation file (IGPM_Categorize), and it lies near the bottom */
 	IG_PmoveHookRelease(pm);
-	for (t = 0; t < 50 && !pm->ground && !pm->pad && !pm->teleport; t++) {
+	for (t = 0; t < 50 && !pm->ground && !pm->pad && !pm->teleport && pm->waterlevel < 2; t++) {
 		IG_Pmove(pm, 0, 0, 0, 0, 0, 50);
 		if (pm->everhit & (CONTENTS_LAVA | CONTENTS_SLIME)) return 1;
 	}
-	return !pm->ground && !pm->pad && !pm->teleport;
+	return !pm->ground && !pm->pad && !pm->teleport && pm->waterlevel < 2;	/* in water: it swims on from there */
 }
 
 /* The hook out now (fire: or fired now at `anchor` along the flicked view)

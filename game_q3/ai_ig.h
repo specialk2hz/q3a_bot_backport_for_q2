@@ -29,6 +29,9 @@ typedef struct {
 	int		steps;	/* pmoves run; the hook flies after every second (the game frame's end) */
 	int		area, pad, teleport;	/* the navigation area now; entered a jump pad / teleporter (sticky) */
 	int		jumps;					/* jumps made over the run */
+	int		waterlevel, waterjump;	/* PM_CatagorizePosition's 0-3; a jump out of water under way (no control) */
+	float	falldmg, reltime;		/* fall damage taken over the run (P_FallingDamage); when the hook was let go (-1: never) */
+	int		falldmgon, hookfallsafe;	/* the mode has fall damage; a hooked landing is spared (CTF's grapple) */
 } igpm_t;
 void IG_PmoveHookFire(igpm_t *p, float pitch, float yaw);
 void IG_PmoveHookRelease(igpm_t *p);

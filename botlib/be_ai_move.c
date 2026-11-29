@@ -3946,45 +3946,74 @@ static int IG_PadDrill(bot_movestate_t *ms, bot_moveresult_t *result)
 				VectorSubtract(g, ms->origin, dir);
 				dir[2] = 0;
 				if (ms->velocity[2] > 500) igpd.launched = 1;
+				{	/* every waypoint passed first */
+					char *vs2 = LibVarGetString("ig_paddrillvia"), *q;
+					int nvia = 0;
+					if (vs2 && *vs2) for (nvia = 1, q = vs2; (q = strpbrk(q, ",+")); q++) nvia++;
+					if (igpd.via < nvia) VectorSet(dir, 9999, 0, 0);
+				}
 				if (VectorLength(dir) < 150 && fabs(ms->origin[2] - gz) < 64) {
 					botimport.Print(PRT_MESSAGE, "igpaddrill route ok time %.2f padin %d pad %d padtop %d\n", now - igpd.t0, igpd.padin, igpd.launched, igpd.padtop);
 					igpd.phase = 3; igpd.t0 = now;
 					return 1;
 				}
-				if (now - igpd.t0 > 12) {
+				if (now - igpd.t0 > LibVarValue("ig_paddrilltime", "12")) {	/* a long route (flag to flag): more */
 					botimport.Print(PRT_MESSAGE, "igpaddrill route fail padin %d pad %d padtop %d at %.0f %.0f %.0f\n", igpd.padin, igpd.launched, igpd.padtop, ms->origin[0], ms->origin[1], ms->origin[2]);
 					igpd.phase = 3; igpd.t0 = now;
 					return 1;
 				}
-				/* ig_paddrillvia "x_y_z": through there first (the routing alone takes
-				 * q2rdm11's teleporter, not Billy's walkway: it prices running) */
+				/* ig_paddrillvia "x_y_z[+x_y_z...]" (or ","): through there first, in turn (the
+				 * routing alone takes q2rdm11's teleporter, not Billy's walkway: it
+				 * prices running; q2ctf1's flag-to-flag water route, 2026-11-29) */
 				{
-					char *vs = LibVarGetString("ig_paddrillvia");
+					char *vs = LibVarGetString("ig_paddrillvia"), *vp;
 					float vx, vy, vz2;
+					int vi;
 
-					if (!igpd.via && vs && sscanf(vs, "%f_%f_%f", &vx, &vy, &vz2) == 3) {
+					for (vp = vs, vi = 0; vp && vi < igpd.via; vi++) { vp = strpbrk(vp, ",+"); if (vp) vp++; }	/* the next one not yet passed */
+					if (vp && *vp && sscanf(vp, "%f_%f_%f", &vx, &vy, &vz2) == 3) {
 						vec3_t v, dv;
 						int k;
 
 						VectorSet(v, vx, vy, vz2);
 						VectorSubtract(v, ms->origin, dv);
 						dv[2] = 0;
-						if (VectorLength(dv) < 200 && fabs(ms->origin[2] - vz2) < 64) igpd.via = 1;
-						else {
+						if (VectorLength(dv) < LibVarValue("ig_paddrillviarange", "200") && fabs(ms->origin[2] - vz2) < 64) {
+							igpd.via++;
+							botimport.Print(PRT_MESSAGE, "igpaddrill via %d at %.2f\n", igpd.via, now - igpd.t0);
+							for (vp = vs, vi = 0; vp && vi < igpd.via; vi++) { vp = strpbrk(vp, ",+"); if (vp) vp++; }
+							if (vp && *vp && sscanf(vp, "%f_%f_%f", &vx, &vy, &vz2) == 3) {	/* on to the next */
+								VectorSet(v, vx, vy, vz2);
+								Com_Memset(&igpd_goal, 0, sizeof(igpd_goal));
+								for (k = 0; k < 6 && !(igpd_goal.areanum = AAS_PointAreaNum(v)); k++) v[2] += 8;
+								VectorCopy(v, igpd_goal.origin);
+								VectorSet(igpd_goal.mins, -8, -8, -8);
+								VectorSet(igpd_goal.maxs, 8, 8, 8);
+							} else {
+								VectorCopy(g, v);	/* all passed: on to the goal */
+								Com_Memset(&igpd_goal, 0, sizeof(igpd_goal));
+								for (k = 0; k < 6 && !(igpd_goal.areanum = AAS_PointAreaNum(v)); k++) v[2] += 8;
+								VectorCopy(v, igpd_goal.origin);
+								VectorSet(igpd_goal.mins, -8, -8, -8);
+								VectorSet(igpd_goal.maxs, 8, 8, 8);
+							}
+						} else {
 							Com_Memset(&igpd_goal, 0, sizeof(igpd_goal));
 							for (k = 0; k < 6 && !(igpd_goal.areanum = AAS_PointAreaNum(v)); k++) v[2] += 8;
 							VectorCopy(v, igpd_goal.origin);
 							VectorSet(igpd_goal.mins, -8, -8, -8);
 							VectorSet(igpd_goal.maxs, 8, 8, 8);
 						}
-						if (igpd.via) {		/* on to the goal */
-							VectorCopy(g, v);
-							Com_Memset(&igpd_goal, 0, sizeof(igpd_goal));
-							for (k = 0; k < 6 && !(igpd_goal.areanum = AAS_PointAreaNum(v)); k++) v[2] += 8;
-							VectorCopy(v, igpd_goal.origin);
-							VectorSet(igpd_goal.mins, -8, -8, -8);
-							VectorSet(igpd_goal.maxs, 8, 8, 8);
-						}
+					}
+				}
+				if (LibVarValue("ig_paddrilldebug", "0")) {	/* every 2 s: the via, the goal, the routing from here */
+					static float lastdbg;
+					if (now - lastdbg > 2 || now < lastdbg) {
+						int ar = AAS_PointAreaNum(ms->origin);
+						lastdbg = now;
+						botimport.Print(PRT_MESSAGE, "igpddbg via %d vias '%s' goal area %d at area %d tt default %d +grapple %d\n", igpd.via, LibVarGetString("ig_paddrillvia"), igpd_goal.areanum, ar,
+							ar ? AAS_AreaTravelTimeToGoalArea(ar, ms->origin, igpd_goal.areanum, TFL_DEFAULT) : -1,
+							ar ? AAS_AreaTravelTimeToGoalArea(ar, ms->origin, igpd_goal.areanum, TFL_DEFAULT | TFL_GRAPPLEHOOK) : -1);
 					}
 				}
 				/* ig_paddrillreach: that pad route first (walked, hooked into, flown) */

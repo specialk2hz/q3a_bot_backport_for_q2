@@ -29,8 +29,14 @@ of the License, or (at your option) any later version.
  * Jump pads and teleporters are flagged when the box enters their navigation
  * area (igpm_t.pad, .teleport), not simulated.
  *
- * Left out, on purpose: swimming and ladders (the planner treats water as a
- * place not to go; igpm_t.contents says when the box is in it),
+ * Water as Q2PRO's pmove (2026-11-29, Billy: bots should hook through q2ctf1's
+ * water and pipes): the water level from three points of the box, water
+ * friction, swimming along the full view at half speed (drifting down with no
+ * keys, up 100 with jump held), and the jump out of water at a ledge; the hook
+ * pulls through water as on land, its pull damped by the water's friction.
+ * Lava and slime move the same, and the planner rules them out anyway.
+ *
+ * Left out, on purpose: ladders,
  * conveyor currents, the 1/8-unit snapping, and the landing jump lock (bots
  * play with ig_botstrafehack 1, which clears it).
  *
@@ -174,6 +180,8 @@ static void IGPM_StepSlideMove(igpm_t *p, float frametime)
 	p->vel[2] = down_v[2];
 }
 
+#define IGPM_VIEWHEIGHT	22
+
 static void IGPM_Categorize(igpm_t *p)
 {
 	vec3_t point, feet;
@@ -192,6 +200,19 @@ static void IGPM_Categorize(igpm_t *p)
 	feet[2] += igpm_mins[2] + 1;
 	p->contents = AAS_PointContents(feet);
 	p->everhit |= p->contents;
+	/* PM_CatagorizePosition's water level: feet, waist, eyes (ducked: lower) */
+	p->waterlevel = 0;
+	if (p->contents & MASK_WATER) {
+		float sample2 = (p->ducked ? -2 : IGPM_VIEWHEIGHT) - igpm_mins[2], sample1 = sample2 / 2;
+
+		p->waterlevel = 1;
+		feet[2] = p->org[2] + igpm_mins[2] + sample1;
+		if (AAS_PointContents(feet) & MASK_WATER) {
+			p->waterlevel = 2;
+			feet[2] = p->org[2] + igpm_mins[2] + sample2;
+			if (AAS_PointContents(feet) & MASK_WATER) p->waterlevel = 3;
+		}
+	}
 	/* jump pads and teleporters are not simulated: the run says it reached
 	 * one, and the planner takes the pad's landing from the navigation file */
 	p->area = AAS_PointAreaNum(p->org);
@@ -206,8 +227,6 @@ static void IGPM_Categorize(igpm_t *p)
 		else if (AAS_AreaSlime(p->area)) p->everhit |= CONTENTS_SLIME;
 	}
 }
-
-#define IGPM_VIEWHEIGHT	22
 
 static void IGPM_HookPull(igpm_t *p);
 
@@ -296,7 +315,24 @@ void IG_PmoveHookFire(igpm_t *p, float pitch, float yaw)
 
 void IG_PmoveHookRelease(igpm_t *p)
 {
+	if (p->hook >= 2) p->reltime = p->time;
 	p->hook = 0;
+}
+
+/* P_FallingDamage on a landing: the fall's speed squared / 10000, quartered half
+ * under water, halved to the waist, none fully under; over 30 it hurts (30 less,
+ * halved). CTF's grapple spares a landing pulled or within two frames of the let-go. */
+static void IGPM_Land(igpm_t *p, int wasground, float oldvz)
+{
+	float delta;
+
+	if (wasground || !p->ground || oldvz >= 0 || !p->falldmgon) return;
+	if (p->hookfallsafe && (p->hook >= 2 || (p->reltime >= 0 && p->time - p->reltime <= 0.2f))) return;
+	delta = oldvz * oldvz * 0.0001f;
+	if (p->waterlevel == 3) return;
+	if (p->waterlevel == 2) delta *= 0.25f;
+	if (p->waterlevel == 1) delta *= 0.5f;
+	if (delta > 30) p->falldmg += (delta - 30) / 2 < 1 ? 1 : (delta - 30) / 2;
 }
 
 /* A hook seen in the world: `state` 2 still (bitten), 1 flying along `dir`.
@@ -323,9 +359,9 @@ void IG_PmoveHookAt(igpm_t *p, int state, const vec3_t pos, const vec3_t dir)
  * view (Q2 moves along a forward vector with a third of the pitch). */
 void IG_Pmove(igpm_t *p, float fmove, float smove, float upmove, float pitch, float yaw, int msec)
 {
-	float frametime = msec * 0.001f, speed, newspeed, control, wishspeed, add, acc, accel;
+	float frametime = msec * 0.001f, speed, newspeed, control, wishspeed, add, acc, accel, oldvz = p->vel[2];
 	vec3_t angles, fwd, right, wishvel, wishdir;
-	int i;
+	int i, wasground = p->ground;
 
 	/* PM_CheckDuck, with the ground from the last pmove (PMF_ON_GROUND) */
 	if (upmove < 0 && p->ground) {
@@ -340,9 +376,44 @@ void IG_Pmove(igpm_t *p, float fmove, float smove, float upmove, float pitch, fl
 
 	IGPM_Categorize(p);
 
+	/* a jump out of water under way: no control, it falls (PMF_TIME_WATERJUMP) */
+	if (p->waterjump) {
+		p->vel[2] -= p->gravity * frametime;
+		if (p->vel[2] < 0) p->waterjump = 0;
+		IGPM_StepSlideMove(p, frametime);
+		IGPM_HookFrame(p, frametime);
+		IGPM_Categorize(p);
+		p->time += frametime;
+		p->steps++;
+		IGPM_Land(p, wasground, oldvz);
+		return;
+	}
+
+	/* PM_CheckSpecialMovement's water jump: half under, a wall ahead with
+	 * nothing above it -- out over the edge */
+	if (p->waterlevel == 2) {
+		vec3_t ang, ff, spot;
+
+		VectorSet(ang, 0, yaw, 0);
+		AngleVectors(ang, ff, NULL, NULL);
+		VectorMA(p->org, 30, ff, spot);
+		spot[2] += 4;
+		if (AAS_PointContents(spot) & CONTENTS_SOLID) {
+			spot[2] += 16;
+			if (!AAS_PointContents(spot)) {
+				VectorScale(ff, 50, p->vel);
+				p->vel[2] = 350;
+				p->waterjump = 1;
+			}
+		}
+	}
+
 	/* PM_CheckJump */
 	if (upmove < 10) {
 		p->jumpheld = 0;
+	} else if (p->waterlevel >= 2) {	/* swimming, not jumping: up */
+		p->ground = 0;
+		if (p->vel[2] > -300) p->vel[2] = (p->contents & CONTENTS_WATER) ? 100 : (p->contents & CONTENTS_SLIME) ? 80 : 50;
 	} else if (!p->jumpheld && p->ground && !(p->contents & MASK_WATER)) {
 		p->jumpheld = 1;
 		p->ground = 0;
@@ -352,15 +423,48 @@ void IG_Pmove(igpm_t *p, float fmove, float smove, float upmove, float pitch, fl
 		p->jumps++;
 	}
 
-	/* PM_Friction: ground only (water is out of scope) */
+	/* PM_Friction: the ground's, and the water's by its level */
 	speed = VectorLength(p->vel);
 	if (speed < 1) {
 		p->vel[0] = p->vel[1] = 0;
-	} else if (p->ground) {
-		control = speed < 100 ? 100 : speed;
-		newspeed = speed - control * p->friction * frametime;
+	} else if (p->ground || p->waterlevel) {
+		float drop = 0;
+
+		if (p->ground) {
+			control = speed < 100 ? 100 : speed;
+			drop += control * p->friction * frametime;
+		}
+		drop += speed * 1 * p->waterlevel * frametime;	/* pmp->waterfriction 1 */
+		newspeed = speed - drop;
 		if (newspeed < 0) newspeed = 0;
 		VectorScale(p->vel, newspeed / speed, p->vel);
+	}
+
+	/* PM_WaterMove: along the full view, half speed, no gravity */
+	if (p->waterlevel >= 2) {
+		VectorSet(angles, pitch > 180 ? pitch - 360 : pitch, yaw, 0);
+		AngleVectors(angles, fwd, right, NULL);
+		for (i = 0; i < 3; i++)
+			wishvel[i] = fwd[i] * fmove + right[i] * smove;
+		if (!fmove && !smove && !upmove) wishvel[2] -= 60;	/* drift towards the bottom */
+		else wishvel[2] += upmove;
+		VectorCopy(wishvel, wishdir);
+		wishspeed = VectorNormalize(wishdir);
+		if (wishspeed > p->maxspeed) wishspeed = p->maxspeed;
+		wishspeed *= 0.5f;	/* pmp->watermult */
+		add = wishspeed - DotProduct(p->vel, wishdir);
+		if (add > 0) {
+			acc = 10 * frametime * wishspeed;	/* pm_wateraccelerate */
+			if (acc > add) acc = add;
+			VectorMA(p->vel, acc, wishdir, p->vel);
+		}
+		IGPM_StepSlideMove(p, frametime);
+		IGPM_HookFrame(p, frametime);
+		IGPM_Categorize(p);
+		p->time += frametime;
+		p->steps++;
+		IGPM_Land(p, wasground, oldvz);
+		return;
 	}
 
 	/* PM_AirMove */
@@ -394,6 +498,7 @@ void IG_Pmove(igpm_t *p, float fmove, float smove, float upmove, float pitch, fl
 	IGPM_Categorize(p);
 	p->time += frametime;
 	p->steps++;
+	IGPM_Land(p, wasground, oldvz);
 }
 
 void IG_PmoveInit(igpm_t *p, const vec3_t org, const vec3_t vel, int ground, int passent, int withplayers)
@@ -413,6 +518,9 @@ void IG_PmoveInit(igpm_t *p, const vec3_t org, const vec3_t vel, int ground, int
 	p->hooksky = trap_Cvar_VariableIntegerValue("ig_hooksky");
 	p->hookfly = LibVarValue("ig_hookfly", "1600");
 	p->hookpull = LibVarValue("ig_hookpull", "1000");
+	p->reltime = -1;
+	p->falldmgon = LibVarValue("ig_falldamage", "0") != 0;
+	p->hookfallsafe = LibVarValue("ig_hookfallsafe", "0") != 0;
 }
 
 int IG_PmoveTraces(void)
