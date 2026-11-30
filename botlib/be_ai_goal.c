@@ -1517,7 +1517,7 @@ int BotChooseLTGItem(int goalstate, vec3_t origin, int *inventory, int travelfla
 // BotChooseLTGItem, so a picked-up weapon is not chased while it respawns. maxtt (> 0): only items
 // that near, in travel time (1/100 s); maxdist (> 0): and that near in a straight line.
 //===========================================================================
-int IG_BotChooseArmItem(int goalstate, vec3_t origin, int travelflags, float (*want)(const char *classname, void *ctx), void *ctx, int maxtt, float maxdist)
+int IG_BotChooseArmItem(int goalstate, vec3_t origin, int travelflags, float (*want)(const char *classname, const vec3_t origin, void *ctx), void *ctx, int maxtt, float maxdist)
 {
 	int areanum, t;
 	float weight, bestweight, avoidtime;
@@ -1548,7 +1548,7 @@ int IG_BotChooseArmItem(int goalstate, vec3_t origin, int travelflags, float (*w
 		if (maxdist > 0 && Distance(origin, li->goalorigin) > maxdist)
 			continue;
 		iteminfo = &itemconfig->iteminfo[li->iteminfo];
-		weight = want(iteminfo->classname, ctx);
+		weight = want(iteminfo->classname, li->goalorigin, ctx);
 		if (weight <= 0)
 			continue;
 		t = AAS_AreaTravelTimeToGoalArea(areanum, origin, li->goalareanum, travelflags);

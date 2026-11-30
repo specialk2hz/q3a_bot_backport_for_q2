@@ -2247,7 +2247,7 @@ int BotWantsToRetreat(bot_state_t *bs) {
 	}
 #endif
 	//
-	if (IG_ArmUnarmed(bs)) return true;	/* IG: B2, unarmed bots run (ig_arm) */
+	if (IG_ArmRun(bs)) return true;	/* IG: B2, unarmed bots run (ig_arm) */
 	if (bs->enemy >= 0) {
 		BotEntityInfo(bs->enemy, &entinfo);
 		// if the enemy is carrying a flag

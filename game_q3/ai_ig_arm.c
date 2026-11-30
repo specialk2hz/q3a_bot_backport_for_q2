@@ -17,7 +17,8 @@ of the License, or (at your option) any later version.
  *   armour or health). Not a carrier (its own step, B3), not a defender at its stand. A spell of arming
  *   lasts at most ig_armmax (30) s, then ig_armcool (15) s off, so a map with no guns up does not
  *   hold a bot back for good.
- * - Unarmed bots run (Billy: almost always): they retreat from every fight and never chase.
+ * - Unarmed bots run (Billy: almost always): they retreat from every fight and never chase -- but with
+ *   the super shotgun they fight back against an enemy within ig_armssgfight (250) units.
  * - No blaster spam: with the blaster the bot holds its fire unless the enemy is within ig_armclose
  *   (160) units (the shotgun and machinegun fire as before).
  * - The super shotgun closes in (Billy: it is strong up close): its fighting distance is
@@ -47,7 +48,7 @@ of the License, or (at your option) any later version.
 #define IGW_MACHINEGUN  4
 
 float IG_BotWeaponWeight(int weaponstate, int *inventory, int weapon);
-int IG_BotChooseArmItem(int goalstate, vec3_t origin, int travelflags, float (*want)(const char *classname, void *ctx), void *ctx, int maxtt, float maxdist);
+int IG_BotChooseArmItem(int goalstate, vec3_t origin, int travelflags, float (*want)(const char *classname, const vec3_t origin, void *ctx), void *ctx, int maxtt, float maxdist);
 float LibVarValue(const char *var_name, const char *value);
 int BotReachedGoal(bot_state_t *bs, bot_goal_t *goal);
 int BotGetItemLongTermGoal(bot_state_t *bs, int tfl, bot_goal_t *goal);
@@ -82,7 +83,7 @@ static int IG_ArmFit(bot_state_t *bs)
 }
 
 /* how much an arming-up bot wants an item (0: not at all); weapons stay in CTF, so a gun it has is ammo only */
-static float IG_ArmWant(const char *cls, void *ctx)
+static float IG_ArmWant(const char *cls, const vec3_t org, void *ctx)
 {
 	bot_state_t *bs = ctx;
 	int armed = IG_ArmArmed(bs), hurt = INV(INVENTORY_HEALTH) < 80, bare = INV(INVENTORY_ARMOR) < 50;
@@ -116,18 +117,37 @@ static float IG_ArmWant(const char *cls, void *ctx)
 }
 
 /* the railgun detour: only the railgun, from further off */
-static float IG_ArmWantRail(const char *cls, void *ctx)
+/* top-ups only on the bot's own half (Billy, 2026-11-30): q2ctf1's railgun rooms lie under each base,
+ * close to the middle through the walls but reached only through that base's flag room, so an attacker
+ * went down the enemy's lift for its railgun and back up, attack after attack (Klesk) */
+static int IG_ArmOwnHalf(bot_state_t *bs, const vec3_t org)
+{
+	bot_goal_t *own, *enemy;
+
+	if (gametype != GT_CTF || !LibVarValue("ig_armownhalf", "1")) return 1;
+	switch (BotTeam(bs)) {
+		case TEAM_RED: own = &ctf_redflag; enemy = &ctf_blueflag; break;
+		case TEAM_BLUE: own = &ctf_blueflag; enemy = &ctf_redflag; break;
+		default: return 1;
+	}
+	if (!own->areanum || !enemy->areanum) return 1;
+	return Distance(org, own->origin) <= Distance(org, enemy->origin);
+}
+
+static float IG_ArmWantRail(const char *cls, const vec3_t org, void *ctx)
 {
 	bot_state_t *bs = ctx;
-	return !strcmp(cls, "weapon_railgun") && !INV(INVENTORY_RAILGUN) ? 1.0f : 0;
+	return !strcmp(cls, "weapon_railgun") && !INV(INVENTORY_RAILGUN) && IG_ArmOwnHalf(bs, org) ? 1.0f : 0;
 }
 
 /* the top-up detour (Billy, 2026-11-29: bots walked past the flag room's power shield and yellow armour
  * when not on full armour; and more railgun): what an armed, fit bot still lacks, when it is near */
-static float IG_ArmWantTopup(const char *cls, void *ctx)
+static float IG_ArmWantTopup(const char *cls, const vec3_t org, void *ctx)
 {
 	bot_state_t *bs = ctx;
 	int armour = INV(INVENTORY_ARMOR), health = INV(INVENTORY_HEALTH);
+
+	if (!IG_ArmOwnHalf(bs, org)) return 0;
 
 	if (!strcmp(cls, "item_power_shield")) return INV(INVENTORY_POWERSHIELD) ? 0 : 0.9f;
 	if (!strcmp(cls, "item_armor_body")) return armour < 150 ? 1.0f : 0;
@@ -216,10 +236,21 @@ int IG_ArmUpGoal(bot_state_t *bs, int tfl, bot_goal_t *goal)
 	return 1;
 }
 
-/* B2: unarmed bots run from fights (BotWantsToRetreat) and never chase (BotWantsToChase) */
+/* B2: unarmed bots never chase (BotWantsToChase) */
 int IG_ArmUnarmed(bot_state_t *bs)
 {
 	return IG_ArmOn() && !BotCTFCarryingFlag(bs) && !IG_ArmArmed(bs);
+}
+
+/* B2: unarmed bots run from fights (BotWantsToRetreat) -- except with the super shotgun and its shells
+ * against an enemy within ig_armssgfight (250) units (Billy, 2026-11-30: let it fight back up close) */
+int IG_ArmRun(bot_state_t *bs)
+{
+	if (!IG_ArmUnarmed(bs)) return 0;
+	if (INV(INVENTORY_SUPERSHOTGUN) > 0 && INV(INVENTORY_SHELLS) >= 2 && bs->enemy >= 0 &&
+		bs->inventory[ENEMY_HORIZONTAL_DIST] < LibVarValue("ig_armssgfight", "250"))
+		return 0;
+	return 1;
 }
 
 /* B2: no blaster spam -- a weak gun holds fire unless the enemy is close (BotCheckAttack) */
