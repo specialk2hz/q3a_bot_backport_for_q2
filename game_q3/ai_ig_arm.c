@@ -162,6 +162,17 @@ static float IG_ArmWantRail(const char *cls, const vec3_t org, void *ctx)
 /* the base's rocket launcher, armed or not, before the railgun (Billy, 2026-11-30: weapons stay, so every
  * spawn and every pass through the base should take it; a bot armed by a railgun or chaingun on its way
  * walked by it) */
+/* an item in the bot's own base: within ig_armrailbase (900) of its flag -- "its own half" took q2ctf1 bots from
+ * the rail room to the cells under the middle pool, where they swam and hooked about (Billy on 27913, 2026-11-30:
+ * all the bots stuck) */
+static int IG_ArmBaseItem(bot_state_t *bs, const vec3_t org)
+{
+	bot_goal_t *own = BotTeam(bs) == TEAM_RED ? &ctf_redflag : BotTeam(bs) == TEAM_BLUE ? &ctf_blueflag : NULL;
+
+	if (gametype != GT_CTF || !own || !own->areanum) return IG_ArmOwnHalf(bs, org);
+	return Distance(org, own->origin) < LibVarValue("ig_armrailbase", "900");
+}
+
 static float IG_ArmWantRL(const char *cls, const vec3_t org, void *ctx)
 {
 	bot_state_t *bs = ctx;
@@ -175,7 +186,7 @@ static float IG_ArmWantAmmo(const char *cls, const vec3_t org, void *ctx)
 {
 	bot_state_t *bs = ctx;
 
-	if (!IG_ArmOwnHalf(bs, org)) return 0;
+	if (!IG_ArmBaseItem(bs, org)) return 0;
 	if (!strcmp(cls, "ammo_rockets")) return INV(INVENTORY_ROCKETLAUNCHER) && INV(INVENTORY_ROCKETS) < 15 ? 1.0f : 0;
 	if (!strcmp(cls, "ammo_slugs")) return INV(INVENTORY_RAILGUN) && INV(INVENTORY_SLUGS) < 20 ? 1.0f : 0;
 	return 0;
@@ -186,7 +197,7 @@ static float IG_ArmWantTopup(const char *cls, const vec3_t org, void *ctx)
 	bot_state_t *bs = ctx;
 	int armour = INV(INVENTORY_ARMOR), health = INV(INVENTORY_HEALTH);
 
-	if (!IG_ArmOwnHalf(bs, org)) return 0;
+	if (!IG_ArmBaseItem(bs, org)) return 0;
 	/* ammo for a power weapon it is low on (Billy, 2026-11-30: bots low on rockets walked past the flag room's) */
 	if (!strcmp(cls, "ammo_rockets")) return INV(INVENTORY_ROCKETLAUNCHER) && INV(INVENTORY_ROCKETS) < 15 ? 0.9f : 0;
 	if (!strcmp(cls, "ammo_slugs")) return INV(INVENTORY_RAILGUN) && INV(INVENTORY_SLUGS) < 20 ? 0.9f : 0;
