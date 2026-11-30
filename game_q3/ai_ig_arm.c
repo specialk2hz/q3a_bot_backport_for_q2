@@ -55,6 +55,7 @@ int BotGetItemLongTermGoal(bot_state_t *bs, int tfl, bot_goal_t *goal);
 
 static struct {
 	int		active, rail, railgot;	/* arming up; of which a top-up detour; its item reached */
+	int		lifeset, railwant;		/* this life's roll for the railgun detour, made at its start */
 	float	since, cool, goaltime, railcheck;
 	int		fresh;
 } igarm[MAX_CLIENTS];
@@ -137,7 +138,7 @@ static int IG_ArmOwnHalf(bot_state_t *bs, const vec3_t org)
 static float IG_ArmWantRail(const char *cls, const vec3_t org, void *ctx)
 {
 	bot_state_t *bs = ctx;
-	return !strcmp(cls, "weapon_railgun") && !INV(INVENTORY_RAILGUN) && IG_ArmOwnHalf(bs, org) ? 1.0f : 0;
+	return !strcmp(cls, "weapon_railgun") && !INV(INVENTORY_RAILGUN) && igarm[bs->client].railwant && IG_ArmOwnHalf(bs, org) ? 1.0f : 0;
 }
 
 /* the top-up detour (Billy, 2026-11-29: bots walked past the flag room's power shield and yellow armour
@@ -148,6 +149,11 @@ static float IG_ArmWantTopup(const char *cls, const vec3_t org, void *ctx)
 	int armour = INV(INVENTORY_ARMOR), health = INV(INVENTORY_HEALTH);
 
 	if (!IG_ArmOwnHalf(bs, org)) return 0;
+	/* ammo for a power weapon it is low on (Billy, 2026-11-30: bots low on rockets walked past the flag room's) */
+	if (!strcmp(cls, "ammo_rockets")) return INV(INVENTORY_ROCKETLAUNCHER) && INV(INVENTORY_ROCKETS) < 15 ? 0.9f : 0;
+	if (!strcmp(cls, "ammo_slugs")) return INV(INVENTORY_RAILGUN) && INV(INVENTORY_SLUGS) < 10 ? 0.9f : 0;
+	if (!strcmp(cls, "ammo_cells")) return (INV(INVENTORY_HYPERBLASTER) || INV(INVENTORY_BFG10K)) && INV(INVENTORY_CELLS) < 75 ? 0.8f : 0;
+	if (!strcmp(cls, "ammo_bullets")) return INV(INVENTORY_CHAINGUN) && INV(INVENTORY_BULLETS) < 100 ? 0.7f : 0;
 
 	if (!strcmp(cls, "item_power_shield")) return INV(INVENTORY_POWERSHIELD) ? 0 : 0.9f;
 	if (!strcmp(cls, "item_armor_body")) return armour < 150 ? 1.0f : 0;
@@ -163,7 +169,15 @@ int IG_ArmUpWanted(bot_state_t *bs)
 	int c = bs->client, need;
 	float now = FloatTime();
 
+	if (c >= 0 && c < MAX_CLIENTS && BotIsDead(bs)) igarm[c].lifeset = 0;	/* the next life rolls again */
 	if (!IG_ArmOn() || c < 0 || c >= MAX_CLIENTS || BotIsDead(bs)) return 0;
+	/* the railgun detour is a choice made once a life (Billy, 2026-11-30: the bots kept going down to the
+	 * railgun room -- weapons stay, so a fresh life never has one, and every life went down the lift):
+	 * ig_armrailchance (1) of lives want it -- and a trip that comes back without it is not tried again this life */
+	if (!igarm[c].lifeset) {
+		igarm[c].lifeset = 1;
+		igarm[c].railwant = random() < LibVarValue("ig_armrailchance", "1");
+	}
 	if (BotCTFCarryingFlag(bs) || bs->ltgtype == LTG_DEFENDKEYAREA) {
 		igarm[c].active = 0;
 		return 0;
@@ -172,6 +186,9 @@ int IG_ArmUpWanted(bot_state_t *bs)
 	if (igarm[c].active && igarm[c].rail) {	/* the top-up detour: till its item is reached, or 15 s */
 		if (need) igarm[c].rail = 0;		/* hurt or out of ammo on the way: a real arm-up now */
 		else if (igarm[c].railgot || now - igarm[c].since > 15) {
+			/* came back without the railgun: no second try this life (Billy: down, back up without it, down
+			 * again -- the floor beside the raised lift; the item's own goal reached but not the railgun) */
+			if (!INV(INVENTORY_RAILGUN)) igarm[c].railwant = 0;
 			igarm[c].active = igarm[c].rail = 0;
 			bs->ltg_time = 0;
 			return 0;
