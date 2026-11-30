@@ -1376,6 +1376,37 @@ static int IGX_RouteAnchors(igx_t *x, int add)
 			}
 		}
 	}
+	/* out of the water with the hook, from the surface (ig_planwaterexit; Billy's six q2ctf1 pool exits,
+	 * work/billy-ctf1-water-exits-2026-11-30.log): he swims up to the surface, looks 45-75 degrees up,
+	 * hooks the rim or the wall above and is pulled out at 500-650 u/s, let go over the rim, down on the
+	 * courtyard 1.0-1.5 s after the fire. The navigation has no step out over the pool's high rim, so the
+	 * stock swim went round and round. Within ig_planwaterexitdepth (48) units of the surface: hooks at 8
+	 * headings and 40/55/70 degrees up that bite above the surface on dry walls; the simulation judges
+	 * them against the swim. */
+	if (LibVarValue("ig_planwaterexit", "1") && (AAS_PointContents(bs->origin) & CONTENTS_WATER)) {
+		vec3_t sp;
+		int dz;
+		VectorCopy(bs->origin, sp);
+		for (dz = 0; dz < 400 && (AAS_PointContents(sp) & CONTENTS_WATER); dz += 8) sp[2] += 8;
+		if (dz <= LibVarValue("ig_planwaterexitdepth", "48") + 24) {	/* (origin to eye: 22 up) */
+			static const float up[3] = {-40, -55, -70};
+			int maxa = LibVarValue("ig_planwaterexitmax", "24"), j, m, yi;
+			float ry = atan2(x->goalorg[1] - bs->origin[1], x->goalorg[0] - bs->origin[0]) * 180 / M_PI;
+
+			for (yi = 0; yi < 8 && x->numanchors < maxa; yi++)
+				for (j = 0; j < 3 && x->numanchors < maxa; j++) {
+					int before = x->numanchors;
+					vec3_t back, dd;
+					IGX_AnchorTry(x, up[j], ry + yi * 45, 100, IGA_ROUTE);
+					if (x->numanchors == before) continue;
+					VectorSubtract(x->anchors[before], bs->eye, dd); VectorNormalize(dd);
+					VectorMA(x->anchors[before], -16, dd, back);
+					if (x->anchors[before][2] < sp[2] + 64 || (AAS_PointContents(back) & CONTENTS_WATER)) { x->numanchors = before; continue; }
+					for (m = 0; m < before; m++)
+						if (Distance(x->anchors[m], x->anchors[before]) < 64) { x->numanchors = before; break; }
+				}
+		}
+	}
 	return wet;
 }
 
@@ -1925,6 +1956,31 @@ int IG_Plan(bot_state_t *bs, bot_goal_t *goal, bot_moveresult_t *mr)
 	 * flat landings had jump down). */
 	/* water or a ladder, no hook of ours: anything but a hook is the stock move */
 	if (x.hookonly && !x.hook && opts[pick].kind != PO_SLING && opts[pick].kind != PO_FIRE) {
+		/* ...but up to the surface first (ig_planwaterrise; Billy's pool exits): deep in open water with the
+		 * goal well above the surface and the swim long (the navigation's way out is a pipe or the teleporter,
+		 * ig_planwaterriseswim 3 s), swim straight up; at the surface the hooks out over the rim take over */
+		if (LibVarValue("ig_planwaterrise", "1") && (AAS_PointContents(bs->origin) & CONTENTS_WATER)) {
+			vec3_t sp, top, upd = {0, 0, 1};
+			int dz, sa = AAS_PointAreaNum(bs->origin), stt;
+			bsp_trace_t tr;
+			VectorCopy(bs->origin, sp);
+			for (dz = 0; dz < 400 && (AAS_PointContents(sp) & CONTENTS_WATER); dz += 8) sp[2] += 8;
+			VectorCopy(sp, top); top[2] += 64;	/* air above the surface (not a sealed pipe); an overhang is fine: Billy hooked out under them */
+			BotAI_Trace(&tr, sp, NULL, NULL, top, bs->entitynum, CONTENTS_SOLID);
+			stt = sa > 0 && sa != x.goalarea ? AAS_AreaTravelTimeToGoalArea(sa, bs->origin, x.goalarea, x.tfl) : 0;
+			if (trap_Cvar_VariableIntegerValue("ig_plandebug") == 8)
+				BotAI_Print(PRT_MESSAGE, "igrise %d at %.0f %.0f %.0f dz %d open %.2f goalz %.0f surf %.0f stt %d\n", c, bs->origin[0], bs->origin[1], bs->origin[2], dz, tr.fraction, x.goalorg[2], sp[2], stt);
+			if (dz > LibVarValue("ig_planwaterexitdepth", "48") + 24 && dz < 400 && tr.fraction >= 1 &&
+				x.goalorg[2] > sp[2] + 100 && stt > LibVarValue("ig_planwaterriseswim", "3") * 100) {
+				EA_IGMove(c, upd, 400, 1, 0);
+				igp_state[c].steered = FloatTime();
+				igp_state[c].setmove = 1;
+				VectorCopy(upd, igp_state[c].wish);
+				igp_state[c].jump = 1;
+				igp_state[c].active = 0;
+				return igp_state[c].ret = 1;
+			}
+		}
 		igp_state[c].active = 0;
 		return 0;
 	}
