@@ -69,6 +69,7 @@ int  IG_ArmUpGoal(bot_state_t *bs, int tfl, bot_goal_t *goal);
 int  IG_ArmUnarmed(bot_state_t *bs);
 int  IG_ArmHoldFire(bot_state_t *bs);
 void IG_ArmAttackDist(bot_state_t *bs, float *dist, float *range);
+int  IG_WeapKeep(bot_state_t *bs, int pick);
 
 #endif
 

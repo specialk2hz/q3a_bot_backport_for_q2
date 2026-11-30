@@ -1579,6 +1579,7 @@ void BotChooseWeapon(bot_state_t *bs) {
 	}
 	else {
 		newweaponnum = trap_BotChooseBestFightWeapon(bs->ws, bs->inventory);
+		newweaponnum = IG_WeapKeep(bs, newweaponnum);	/* IG: no flip-flopping (ig_weapkeep, with ig_arm) */
 		if (bs->weaponnum != newweaponnum && trap_Cvar_VariableIntegerValue("ig_weaplog"))	/* IG: every switch, for the flip-flop count */
 			BotAI_Print(PRT_MESSAGE, "igweap %d %.2f %d -> %d enemy %d dist %d\n", bs->client, FloatTime(), bs->weaponnum, newweaponnum, bs->enemy, bs->inventory[ENEMY_HORIZONTAL_DIST]);
 		if (bs->weaponnum != newweaponnum) bs->weaponchange_time = FloatTime();

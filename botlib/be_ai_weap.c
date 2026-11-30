@@ -433,6 +433,20 @@ int BotChooseBestFightWeapon(int weaponstate, int *inventory)
 	return bestweapon;
 } //end of the function BotChooseBestFightWeapon
 //===========================================================================
+// IG (B2/B8, no flip-flopping; Billy 2026-11-29/30): the fight weight of one weapon, as
+// BotChooseBestFightWeapon weighs them all (0: not valid, or no weight)
+//===========================================================================
+float IG_BotWeaponWeight(int weaponstate, int *inventory, int weapon)
+{
+	weaponconfig_t *wc = weaponconfig;
+	bot_weaponstate_t *ws = BotWeaponStateFromHandle(weaponstate);
+	int index;
+
+	if (!ws || !wc || !ws->weaponweightconfig || weapon <= 0 || weapon >= wc->numweapons || !wc->weaponinfo[weapon].valid) return 0;
+	index = ws->weaponweightindex[weapon];
+	return index < 0 ? 0 : FuzzyWeight(inventory, ws->weaponweightconfig, index);
+}
+//===========================================================================
 //
 // Parameter:				-
 // Returns:					-

@@ -7,9 +7,10 @@ of the License, or (at your option) any later version.
 /* game_q3/ai_ig_arm.c -- B2 of the CTF behaviour plan (Billy, 2026-11-29): arm up, and fight only
  * when armed. Libvar ig_arm (game cvar ig_botarm), off = the stock Q3 brain.
  *
- * - Armed: a strong weapon with ammo to fight -- the rocket launcher (5 rockets), railgun (5 slugs),
- *   chaingun (50 bullets), hyperblaster or BFG (50 cells), super shotgun (10 shells). Fit: health +
- *   armour of ig_armfit (80) or more.
+ * - Armed: a power weapon with ammo to fight (Billy, 2026-11-30) -- the rocket launcher (5 rockets),
+ *   railgun (5 slugs), chaingun (50 bullets), hyperblaster (50 cells), and the BFG (50 cells); the
+ *   super shotgun, shotgun, machinegun, grenade launcher and blaster are lower tier. Weapons stay in
+ *   CTF, so every spawn can take its base's rocket launcher. Fit: health + armour of ig_armfit (80).
  * - Arming up: a bot that is not armed, or not fit, drops its long-term goal (a team task included:
  *   attacking, escorting, returning) for the nearest strong weapon, its ammo, armour or health, then
  *   picks the task up again (Billy: re-arm every time; a bot is nearly useless without proper guns,
@@ -17,8 +18,8 @@ of the License, or (at your option) any later version.
  *   lasts at most ig_armmax (30) s, then ig_armcool (15) s off, so a map with no guns up does not
  *   hold a bot back for good.
  * - Unarmed bots run (Billy: almost always): they retreat from every fight and never chase.
- * - No blaster spam: with the blaster, shotgun or machinegun the bot holds its fire unless the enemy
- *   is within ig_armclose (160) units.
+ * - No blaster spam: with the blaster the bot holds its fire unless the enemy is within ig_armclose
+ *   (160) units (the shotgun and machinegun fire as before).
  * - The super shotgun closes in (Billy: it is strong up close): its fighting distance is
  *   ig_armssgdist (70) units, the stock bots' 140 for every weapon.
  * - Top-ups (ig_armtopup; Billy: more railgun, and the power shield and yellow armour when not on full
@@ -45,6 +46,7 @@ of the License, or (at your option) any later version.
 #define IGW_SSG         3
 #define IGW_MACHINEGUN  4
 
+float IG_BotWeaponWeight(int weaponstate, int *inventory, int weapon);
 int IG_BotChooseArmItem(int goalstate, vec3_t origin, int travelflags, float (*want)(const char *classname, void *ctx), void *ctx, int maxtt, float maxdist);
 float LibVarValue(const char *var_name, const char *value);
 int BotReachedGoal(bot_state_t *bs, bot_goal_t *goal);
@@ -65,12 +67,13 @@ int IG_ArmOn(void)
 
 int IG_ArmArmed(bot_state_t *bs)
 {
+	/* the power weapons (Billy, 2026-11-30: the rocket launcher, railgun, chaingun and hyperblaster;
+	 * everything else is lower tier -- the super shotgun no longer arms a bot); and the BFG */
 	return (INV(INVENTORY_ROCKETLAUNCHER) > 0 && INV(INVENTORY_ROCKETS) >= 5) ||
 		   (INV(INVENTORY_RAILGUN) > 0 && INV(INVENTORY_SLUGS) >= 5) ||
 		   (INV(INVENTORY_CHAINGUN) > 0 && INV(INVENTORY_BULLETS) >= 50) ||
 		   (INV(INVENTORY_HYPERBLASTER) > 0 && INV(INVENTORY_CELLS) >= 50) ||
-		   (INV(INVENTORY_BFG10K) > 0 && INV(INVENTORY_CELLS) >= 50) ||
-		   (INV(INVENTORY_SUPERSHOTGUN) > 0 && INV(INVENTORY_SHELLS) >= 10);
+		   (INV(INVENTORY_BFG10K) > 0 && INV(INVENTORY_CELLS) >= 50);
 }
 
 static int IG_ArmFit(bot_state_t *bs)
@@ -90,12 +93,12 @@ static float IG_ArmWant(const char *cls, void *ctx)
 	if (!strcmp(cls, "weapon_bfg")) return INV(INVENTORY_BFG10K) ? 0 : 1.0f;
 	if (!strcmp(cls, "weapon_hyperblaster")) return INV(INVENTORY_HYPERBLASTER) ? 0 : 0.9f;
 	if (!strcmp(cls, "weapon_chaingun")) return INV(INVENTORY_CHAINGUN) ? 0 : 0.9f;
-	if (!strcmp(cls, "weapon_supershotgun")) return INV(INVENTORY_SUPERSHOTGUN) ? 0 : 0.8f;
+	if (!strcmp(cls, "weapon_supershotgun")) return INV(INVENTORY_SUPERSHOTGUN) ? 0 : 0.2f;	/* lower tier: only when nothing better is near */
 	if (!strcmp(cls, "ammo_rockets")) return INV(INVENTORY_ROCKETLAUNCHER) && INV(INVENTORY_ROCKETS) < 20 ? 0.7f : 0;
 	if (!strcmp(cls, "ammo_slugs")) return INV(INVENTORY_RAILGUN) && INV(INVENTORY_SLUGS) < 10 ? 0.7f : 0;
 	if (!strcmp(cls, "ammo_cells")) return (INV(INVENTORY_HYPERBLASTER) || INV(INVENTORY_BFG10K)) && INV(INVENTORY_CELLS) < 100 ? 0.7f : 0;
 	if (!strcmp(cls, "ammo_bullets")) return INV(INVENTORY_CHAINGUN) && INV(INVENTORY_BULLETS) < 100 ? 0.6f : 0;
-	if (!strcmp(cls, "ammo_shells")) return INV(INVENTORY_SUPERSHOTGUN) && INV(INVENTORY_SHELLS) < 20 ? 0.6f : 0;
+	if (!strcmp(cls, "ammo_shells")) return 0;
 	if (bare) {
 		if (!strcmp(cls, "item_armor_body")) return 1.0f * body;
 		if (!strcmp(cls, "item_armor_combat")) return 0.8f * body;
@@ -226,10 +229,53 @@ int IG_ArmHoldFire(bot_state_t *bs)
 	aas_entityinfo_t entinfo;
 	vec3_t d;
 
-	if (!IG_ArmOn() || (w != IGW_BLASTER && w != IGW_SHOTGUN && w != IGW_MACHINEGUN) || bs->enemy < 0) return 0;
+	/* the blaster only: with the shotgun and machinegun held too, two unarmed bots circled each other
+	 * and nobody fired (Billy, 27913, 2026-11-30) */
+	if (!IG_ArmOn() || w != IGW_BLASTER || bs->enemy < 0) return 0;
 	BotEntityInfo(bs->enemy, &entinfo);
 	VectorSubtract(entinfo.origin, bs->origin, d);
 	return VectorLength(d) > LibVarValue("ig_armclose", "160");
+}
+
+/* No flip-flopping (Billy saw Hossman switching on 27913, 2026-11-30; q2ctf1 measured 14 switches a
+ * bot-minute, half back within 3 s): the stock pick redoes the choice every think from weights that
+ * step with the enemy's distance. Keep the weapon in hand unless the new pick weighs ig_weapmargin
+ * (25%) more and the hand has held it ig_weaphold (1.5) s -- a weapon with no weight left (out of
+ * ammo) goes at once. Libvar ig_weapkeep (pushed with ig_botarm). */
+float IG_BotWeaponWeight(int weaponstate, int *inventory, int weapon);
+
+/* the power weapons first (Billy, 2026-11-30: "everyone is using pretty much shotgun"; the bots' own
+ * weapon files weight the shotguns 30-250 against the rocket launcher's 100): a bot with a power weapon
+ * and its ammo fights with the best of those, except the super shotgun inside ig_weapssgclose (200)
+ * units -- strong up close. Weapon numbers as weapons.c: chaingun 5, rocket launcher 8, hyperblaster 9,
+ * railgun 10, BFG 11. */
+static int IG_WeapPower(bot_state_t *bs, int pick)
+{
+	static const int power[5] = {8, 10, 5, 9, 11};
+	int i, best = 0;
+	float w, bestw = 0;
+
+	if (pick == 5 || pick == 8 || pick == 9 || pick == 10 || pick == 11) return pick;
+	if (pick == IGW_SSG && bs->inventory[ENEMY_HORIZONTAL_DIST] < LibVarValue("ig_weapssgclose", "200")) return pick;
+	for (i = 0; i < 5; i++) {
+		w = IG_BotWeaponWeight(bs->ws, bs->inventory, power[i]);
+		if (w > bestw) { bestw = w; best = power[i]; }
+	}
+	return best ? best : pick;
+}
+
+int IG_WeapKeep(bot_state_t *bs, int pick)
+{
+	float cur, nw;
+
+	if (!LibVarValue("ig_weapkeep", "0")) return pick;
+	pick = IG_WeapPower(bs, pick);
+	if (pick == bs->weaponnum || bs->weaponnum <= 0) return pick;
+	cur = IG_BotWeaponWeight(bs->ws, bs->inventory, bs->weaponnum);
+	if (cur <= 0) return pick;
+	if (FloatTime() - bs->weaponchange_time < LibVarValue("ig_weaphold", "1.5")) return bs->weaponnum;
+	nw = IG_BotWeaponWeight(bs->ws, bs->inventory, pick);
+	return nw > cur * (1 + LibVarValue("ig_weapmargin", "0.25")) ? pick : bs->weaponnum;
 }
 
 /* B2: the super shotgun closes in (BotAttackMove's fighting distance) */
