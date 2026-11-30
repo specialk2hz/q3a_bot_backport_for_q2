@@ -395,6 +395,21 @@ int IG_ArmUpGoal(bot_state_t *bs, int tfl, bot_goal_t *goal)
 	return IG_ArmResume(bs, goal);
 }
 
+/* ig_chasebrain (ai_ig_status.c): the arm-up under way, as a line -- "re-arm: <item>", "top-up: <item>",
+ * "railgun trip" -- or 0 when none */
+int IG_ArmStatus(bot_state_t *bs, char *out, int size)
+{
+	int c = bs->client;
+	char item[48];
+
+	if (!IG_ArmOn() || c < 0 || c >= MAX_CLIENTS || !igarm[c].active) return 0;
+	item[0] = 0;
+	if (igarm[c].armgoal.number) trap_BotGoalName(igarm[c].armgoal.number, item, sizeof(item));
+	if (igarm[c].rail && igarm[c].railitem) Q_strncpyz(out, "railgun trip", size);
+	else Com_sprintf(out, size, "%s: %s", igarm[c].rail ? "top-up" : "re-arm", item[0] ? item : "?");
+	return 1;
+}
+
 /* B2: unarmed bots never chase (BotWantsToChase) */
 /* The re-arm drill (libvar ig_armdrill, pushed from the game cvar; src/ig/ig_armdrill.c): once the bot holds
  * the rocket launcher with 15 rockets and the railgun with 20 slugs, back to its own flag (Billy, 2026-11-30:

@@ -42,6 +42,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "ai_cmd.h"
 #include "ai_dmnet.h"
 #include "ai_vcmd.h"
+#include "ai_ig.h"	/* IG: IG_BrainStatus */
 
 //
 #include "chars.h"
@@ -840,6 +841,7 @@ int BotAI(int client, float thinktime) {
 	bs->areanum = BotPointAreaNum(bs->origin);
 	//the real AI
 	BotDeathmatchAI(bs, thinktime);
+	IG_BrainStatus(bs);	/* IG: ig_chasebrain, the status a chasing spectator sees */
 	//set the weapon selection every AI frame
 	trap_EA_SelectWeapon(bs->client, bs->weaponnum);
 	//subtract the delta angles

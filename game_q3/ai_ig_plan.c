@@ -147,6 +147,7 @@ static struct {
 	vec3_t	firedir;		/* ...along this: the flight a flying hook keeps */
 	int		chain;
 	float	lastlog;
+	float	picktime;	/* ig_chasebrain: when the planner last moved the bot (IG_PlanStatus) */
 	float	steered;	/* the think the planner set the input itself */
 	float	viewset;	/* the think the planner set the view (a flick, or holding one) */
 	/* this think's decision: the AI may run two nodes in one think (a node
@@ -2122,12 +2123,20 @@ int IG_Plan(bot_state_t *bs, bot_goal_t *goal, bot_moveresult_t *mr)
 		if (ground && o->kind != PO_HOLD && o->kind != PO_HOLDHOP) igp_state[c].chain = 0;
 		igp_state[c].kind = o->kind;
 		igp_state[c].active = 1;
+		igp_state[c].picktime = FloatTime();
 		if (trap_Cvar_VariableIntegerValue("ig_plandebug") && ((o->kind != PO_HOLD && o->kind != PO_HOLDHOP) || FloatTime() - igp_state[c].lastlog > 0.5f)) {
 			igp_state[c].lastlog = FloatTime();
 			BotAI_Print(PRT_MESSAGE, "ig: plan %d %s cost %.2f best %.2f options %d\n", c, po_names[o->kind], o->cost, bestcost, n);
 		}
 	}
 	return igp_state[c].ret = 1;
+}
+
+/* ig_chasebrain: the planner's move this think ("sling", "hop", ...), or NULL when the stock movement had it */
+const char *IG_PlanStatus(int c)
+{
+	if (c < 0 || c >= MAX_CLIENTS || FloatTime() - igp_state[c].picktime > 0.25f) return NULL;
+	return igp_state[c].kind >= 0 && igp_state[c].kind < (int) (sizeof(po_names) / sizeof(po_names[0])) ? po_names[igp_state[c].kind] : NULL;
 }
 
 /* ---------------------------------------------------------------- guard */

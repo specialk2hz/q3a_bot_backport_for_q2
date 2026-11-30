@@ -4119,6 +4119,7 @@ static int IG_PadDrill(bot_movestate_t *ms, bot_moveresult_t *result)
 	return 0;
 }
 
+static int ig_lasttravel[MAX_CLIENTS];	// IG: ig_chasebrain, IG_LastTravel
 void BotMoveToGoal(bot_moveresult_t *result, int movestate, bot_goal_t *goal, int travelflags)
 {
 	int reachnum, lastreachnum, foundjumppad, ent, resultflags, ontrain = false;
@@ -4637,7 +4638,14 @@ void BotMoveToGoal(bot_moveresult_t *result, int movestate, bot_goal_t *goal, in
 	if (result->blocked) ms->reachability_time -= 10 * ms->thinktime;
 	//copy the last origin
 	VectorCopy(ms->origin, ms->lastorigin);
+	if (ms->client >= 0 && ms->client < MAX_CLIENTS) ig_lasttravel[ms->client] = result->traveltype & TRAVELTYPE_MASK;	// IG: ig_chasebrain
 } //end of the function BotMoveToGoal
+
+/* IG (ig_chasebrain): the travel type of each bot's last route step, for the status a chasing spectator sees */
+int IG_LastTravel(int client)
+{
+	return client >= 0 && client < MAX_CLIENTS ? ig_lasttravel[client] : 0;
+}
 //===========================================================================
 //
 // Parameter:				-

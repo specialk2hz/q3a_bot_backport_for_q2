@@ -68,7 +68,10 @@ int  IG_ArmUpWanted(bot_state_t *bs);
 int  IG_ArmUpGoal(bot_state_t *bs, int tfl, bot_goal_t *goal);
 int IG_ArmDrillGoal(bot_state_t *bs, bot_goal_t *goal);
 void IG_ArmRespawn(bot_state_t *bs);
-int IG_ArmTripOn(bot_state_t *bs);	/* on an arm trip: short nearby detours */	/* a death: the next life starts its arm-up afresh */	/* the re-arm drill: back to the flag */
+int IG_ArmTripOn(bot_state_t *bs);	/* on an arm trip: short nearby detours */
+int IG_ArmStatus(bot_state_t *bs, char *out, int size);	/* ig_chasebrain: the arm-up as a line */
+const char *IG_PlanStatus(int c);	/* ig_chasebrain: the planner's move, or NULL (ai_ig_plan.c) */
+void IG_BrainStatus(bot_state_t *bs);	/* ig_chasebrain: ai_ig_status.c */	/* a death: the next life starts its arm-up afresh */	/* the re-arm drill: back to the flag */
 int  IG_ArmUnarmed(bot_state_t *bs);
 int  IG_ArmRun(bot_state_t *bs);
 int  IG_ArmHoldFire(bot_state_t *bs);
