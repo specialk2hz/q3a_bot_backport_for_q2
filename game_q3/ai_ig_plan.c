@@ -36,6 +36,7 @@ of the License, or (at your option) any later version.
 #include "ai_main.h"
 #include "ai_dmq3.h"
 #include "ai_ig.h"
+#include "ai_dmnet.h"	/* the AI node names, for ig_plandebug 9 */
 #include "chars.h"
 #include "inv.h"				/* INVENTORY_HEALTH: the fall price */
 #include "../botlib/be_ig_hook.h"
@@ -1666,6 +1667,19 @@ int IG_Plan(bot_state_t *bs, bot_goal_t *goal, bot_moveresult_t *mr)
 
 	/* IG-40 climbs: a grapple route within reach on the route, climbed by the planner */
 	IGX_FindClimb(&x, bs->origin);
+	if (trap_Cvar_VariableIntegerValue("ig_plandebug") == 9) {	/* the goal and the route's next step */
+		int rarea = BotPointAreaNum(bs->origin), rtt = 0, rrn = 0;
+		aas_reachability_t rr;
+		if (rarea && AAS_AreaRouteToGoalArea(rarea, bs->origin, goal->areanum, x.tfl, &rtt, &rrn) && rrn) {
+			AAS_ReachabilityFromNum(rrn, &rr);
+			BotAI_Print(PRT_MESSAGE, "igroute %d %s at %.0f %.0f %.0f area %d goal %.0f %.0f %.0f area %d tt %d next %d type %d to %.0f %.0f %.0f\n", c,
+				bs->ainode == AINode_Seek_LTG ? "ltg" : bs->ainode == AINode_Seek_NBG ? "nbg" : "other",
+				bs->origin[0], bs->origin[1], bs->origin[2], rarea, goal->origin[0], goal->origin[1], goal->origin[2], goal->areanum, rtt, rrn,
+				rr.traveltype & TRAVELTYPE_MASK, rr.end[0], rr.end[1], rr.end[2]);
+		} else BotAI_Print(PRT_MESSAGE, "igroute %d %s at %.0f %.0f %.0f area %d goal %.0f %.0f %.0f area %d no route\n", c,
+				bs->ainode == AINode_Seek_LTG ? "ltg" : bs->ainode == AINode_Seek_NBG ? "nbg" : "other",
+				bs->origin[0], bs->origin[1], bs->origin[2], rarea, goal->origin[0], goal->origin[1], goal->origin[2], goal->areanum);
+	}
 	/* what the planner does not plan: the stock movement's */
 	if (!igp_padmode && !ours && !x.hookonly && (((mr->traveltype & TRAVELTYPE_MASK) != TRAVEL_WALK &&
 								   !(x.climbrn && (mr->traveltype & TRAVELTYPE_MASK) == TRAVEL_GRAPPLEHOOK)) ||

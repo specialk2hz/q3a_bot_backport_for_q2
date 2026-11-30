@@ -66,6 +66,9 @@ int  IG_ArmOn(void);
 int  IG_ArmArmed(bot_state_t *bs);
 int  IG_ArmUpWanted(bot_state_t *bs);
 int  IG_ArmUpGoal(bot_state_t *bs, int tfl, bot_goal_t *goal);
+int IG_ArmDrillGoal(bot_state_t *bs, bot_goal_t *goal);
+void IG_ArmRespawn(bot_state_t *bs);
+int IG_ArmTripOn(bot_state_t *bs);	/* on an arm trip: short nearby detours */	/* a death: the next life starts its arm-up afresh */	/* the re-arm drill: back to the flag */
 int  IG_ArmUnarmed(bot_state_t *bs);
 int  IG_ArmRun(bot_state_t *bs);
 int  IG_ArmHoldFire(bot_state_t *bs);

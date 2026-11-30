@@ -32,6 +32,7 @@ of the License, or (at your option) any later version.
 #include "be_aas_funcs.h"
 #include "be_interface.h"
 #include "be_aas_def.h"
+#include "be_aas_bsp.h"
 #include "be_ig_hook.h"
 
 #define IG_GJ_DIRS 16
@@ -121,6 +122,174 @@ static int IGJ_Fly(vec3_t e, vec3_t d, float speed, int want, vec3_t land, float
 		VectorCopy(next, pos);
 	}
 	return 0;
+}
+
+static int igsd_reach[64], igsd_num;
+static vec3_t igsd_mins[64], igsd_maxs[64];	/* each drop's plat, in its top position */
+static int igsd_model[64];
+static int igsh_reach[32], igsh_model[32], igsh_num;	/* the hook routes up, and their plats */
+/* ... and the way back up by the hook (libvar ig_shafthook, with ig_shaftdrop; Billy, 2026-11-30: the
+ * hook takes a player in and out of q2ctf1's railgun rooms). For every drop into a shaft, its way back:
+ * a grapple route from the landing to the floor it left, hooked into the ceiling over that floor
+ * ig_shafthookin (12) units past the shaft's edge, pulled from the bottom's far side, so the pull ends over the floor; only
+ * where the ceiling is 64+ over the floor and the line from the shaft bottom to it is clear. Priced at the
+ * pull's own time; the ride up stays (the plat may be waiting at the bottom). */
+static void IG_ShaftHooks(void)
+{
+	int i, a, j, k, n = 0, srcof, sd, pairs[32][2], models[32];
+	aas_reachability_t add[32];
+	float in = LibVarValue("ig_shafthookin", "12");
+	int dbg = (int) LibVarValue("ig_liftdebug", "0");
+
+	if (dbg) botimport.Print(PRT_MESSAGE, "igshafthook on %g grapple %g drops %d\n", LibVarValue("ig_shafthook", "0"), LibVarGetValue("ig_rs_startgrapple"), igsd_num);
+	if (!LibVarValue("ig_shafthook", "0") || LibVarGetValue("ig_rs_startgrapple") <= 0) return;
+	for (a = 1; a < aasworld.numareas && n < 32; a++) {
+		aas_areasettings_t *as = &aasworld.areasettings[a];
+		for (j = 0; j < as->numreachableareas && n < 32; j++) {
+			aas_reachability_t *r = &aasworld.reachability[as->firstreachablearea + j];
+			int tt = r->traveltype & TRAVELTYPE_MASK, b = r->areanum, c1, c2;
+			vec3_t dir, p, up, from, mid;
+			float ext, hx, hy;
+			bsp_trace_t tr;
+
+			if ((tt != TRAVEL_WALKOFFLEDGE && tt != TRAVEL_JUMP) || r->start[2] - r->end[2] < 160) continue;
+			for (k = 0; k < igsd_num; k++) if (igsd_reach[k] == as->firstreachablearea + j) break;
+			if (k == igsd_num) continue;				/* not a shaft drop */
+			sd = k;
+			for (k = 0; k < n; k++) if (pairs[k][0] == b && pairs[k][1] == a) break;
+			if (k < n) continue;
+			c1 = aasworld.areasettings[a].cluster; c2 = aasworld.areasettings[b].cluster;
+			if (dbg) botimport.Print(PRT_MESSAGE, "igshafthook try %d -> %d clusters %d %d\n", b, a, c1, c2);
+			if (!(c1 == c2 || c1 < 0 || c2 < 0)) continue;	/* (the routing ignores a route out of its cluster) */
+			/* toward the floor left: from the shaft's middle to that area's; the hook goes into the ceiling
+			 * just past the shaft's edge on that side, the pull starts from the far side of the bottom (a
+			 * shaft is narrow, the floor's ceiling beside it low: q2ctf1's, 120 over the floor) */
+			mid[0] = (igsd_mins[sd][0] + igsd_maxs[sd][0]) / 2; mid[1] = (igsd_mins[sd][1] + igsd_maxs[sd][1]) / 2; mid[2] = 0;
+			hx = (igsd_maxs[sd][0] - igsd_mins[sd][0]) / 2; hy = (igsd_maxs[sd][1] - igsd_mins[sd][1]) / 2;
+			VectorSubtract(r->start, mid, dir); dir[2] = 0;
+			if (VectorNormalize(dir) < 1) continue;
+			ext = fabs(dir[0]) < 0.001f ? hy / fabs(dir[1]) : fabs(dir[1]) < 0.001f ? hx / fabs(dir[0]) : (hx / fabs(dir[0]) < hy / fabs(dir[1]) ? hx / fabs(dir[0]) : hy / fabs(dir[1]));
+			VectorMA(mid, ext + in, dir, p); p[2] = r->start[2] + 8;
+			VectorCopy(p, up); up[2] += 1024;
+			tr = AAS_Trace(p, NULL, NULL, up, -1, CONTENTS_SOLID);
+			if (dbg) botimport.Print(PRT_MESSAGE, "igshafthook ceiling over %.0f %.0f %.0f: %.0f startsolid %d frac %.2f\n", p[0], p[1], p[2], tr.endpos[2], tr.startsolid, tr.fraction);
+			if (tr.startsolid || tr.fraction >= 1 || tr.endpos[2] < r->start[2] + 64) continue;
+			if (tr.surface.flags & SURF_SKY) continue;
+			VectorCopy(tr.endpos, up);
+			VectorMA(mid, -(ext - 16), dir, from); from[2] = r->end[2] + 24;
+			tr = AAS_Trace(from, NULL, NULL, up, -1, CONTENTS_SOLID);
+			if (dbg) botimport.Print(PRT_MESSAGE, "igshafthook line from %.0f %.0f %.0f stops %.0f %.0f %.0f\n", from[0], from[1], from[2], tr.endpos[0], tr.endpos[1], tr.endpos[2]);
+			if (tr.startsolid || Distance(tr.endpos, up) > 8) continue;
+			Com_Memset(&add[n], 0, sizeof(add[n]));
+			add[n].areanum = a;
+			VectorCopy(from, add[n].start); add[n].start[2] = r->end[2];
+			VectorCopy(up, add[n].end);
+			add[n].traveltype = TRAVEL_GRAPPLEHOOK;
+			/* the hook's flight and pull at ig_shafthookspeed (700) and ig_shafthookprice (0.3) s for the
+			 * aim and the step off at the top: q2ctf1's ~0.8 s, under the ride's 1.8 (bspc's grapple price,
+			 * 2.4, kept the bots on the plat) */
+			add[n].traveltime = (unsigned short) (100 * (LibVarValue("ig_shafthookprice", "0.3") + Distance(from, up) / LibVarValue("ig_shafthookspeed", "700")));
+			pairs[n][0] = b; pairs[n][1] = a; models[n] = igsd_model[sd];
+			n++;
+		}
+	}
+	/* per landing area: its block moved to the end with the new routes after it */
+	for (i = 0; i < n; i++) {
+		int from = pairs[i][0], m = 0, newsize;
+		aas_reachability_t *nr;
+		aas_areasettings_t *as;
+
+		if (from <= 0) continue;
+		for (j = i; j < n; j++) if (pairs[j][0] == from) m++;
+		as = &aasworld.areasettings[from];
+		newsize = aasworld.reachabilitysize + as->numreachableareas + m;
+		nr = (aas_reachability_t *) GetClearedMemory(newsize * sizeof(aas_reachability_t));
+		Com_Memcpy(nr, aasworld.reachability, aasworld.reachabilitysize * sizeof(aas_reachability_t));
+		Com_Memcpy(nr + aasworld.reachabilitysize, aasworld.reachability + as->firstreachablearea, as->numreachableareas * sizeof(aas_reachability_t));
+		k = aasworld.reachabilitysize + as->numreachableareas;
+		for (j = i; j < n; j++)
+			if (pairs[j][0] == from) {
+				if (igsh_num < 32) { igsh_reach[igsh_num] = k; igsh_model[igsh_num++] = models[j]; }
+				nr[k++] = add[j];
+				if (LibVarValue("ig_liftdebug", "0"))
+					botimport.Print(PRT_MESSAGE, "igshafthook area %d -> %d from %.0f %.0f %.0f hook %.0f %.0f %.0f time %d\n", from, add[j].areanum,
+						add[j].start[0], add[j].start[1], add[j].start[2], add[j].end[0], add[j].end[1], add[j].end[2], add[j].traveltime);
+				pairs[j][0] = -1;
+			}
+		as->firstreachablearea = aasworld.reachabilitysize;
+		as->numreachableareas += m;
+		FreeMemory(aasworld.reachability);
+		aasworld.reachability = nr;
+		aasworld.reachabilitysize = newsize;
+	}
+	srcof = n;
+	if (n) { IG_BlockedResize(); botimport.Print(PRT_MESSAGE, "%d lift shaft hook routes added\n", srcof); }
+}
+
+/* A hook route up a shaft whose plat is not down, or the line to its anchor blocked: the ride instead
+ * -- the plat comes back down for it -- or 0 (Billy's stuck kills at q2ctf1's shaft bottoms: bots aimed at
+ * a ceiling behind the raised plat, 2026-11-30) */
+int IG_ShaftHookBlocked(int reachnum, const vec3_t origin, int client)
+{
+	int i, ride;
+	vec3_t porg, pmins, pmaxs, angles = {0, 0, 0};
+	aas_reachability_t *r;
+	vec3_t eye;
+	bsp_trace_t tr;
+
+	for (i = 0; i < igsh_num; i++) if (igsh_reach[i] == reachnum) break;
+	if (i == igsh_num || reachnum <= 0 || reachnum >= aasworld.reachabilitysize) return 0;
+	r = &aasworld.reachability[reachnum];
+	ride = AAS_NextModelReachability(0, igsh_model[i]);
+	/* the plat not down: its plate closes the shaft, and a bot walking to the hook's start stands under
+	 * it -- the plate comes down on it, bounces, and the bot is pinned (stuck kills 3 -> 26 a bench) */
+	if (ride && AAS_OriginOfMoverWithModelNum(igsh_model[i], porg)) {
+		AAS_BSPModelMinsMaxsOrigin(igsh_model[i], angles, pmins, pmaxs, NULL);
+		if (porg[2] + pmaxs[2] >= aasworld.reachability[ride].start[2]) return ride;
+	}
+	VectorCopy(origin, eye); eye[2] += 16;
+	tr = AAS_Trace(eye, NULL, NULL, r->end, client, CONTENTS_SOLID);
+	if (Distance(tr.endpos, r->end) < 16) return 0;
+	return ride;
+}
+
+/* Lift shafts (libvar ig_shaftdrop, with ig_botnav; read at map load). Our bspc adds 3000 (30 s) to every
+ * drop from a plat's top level into its shaft (Q2_AAS_PlatShaftDrops: Gladiator priced them as falls that
+ * hurt; players stacked on a waiting plat get crushed, q2ctf5). On q2ctf1 the railgun rooms lie down such a
+ * shaft off each flag room: the route from a base to its railgun went the long way round, 38 s, a run of 7
+ * by the shaft, so bots armed at the base never went for it (Billy, 2026-11-30). The penalty comes off
+ * (ig_shaftdropprice, 1 s, stays: a plat on its way up), drops whose landing is no worse than a plain
+ * fall's. ig_liftdebug 1 lists them. */
+void IG_ShaftDropsAtLoad(void)
+{
+	int ent, model, i, n = 0;
+	char cls[64], mdl[64];
+	vec3_t mins, maxs, origin, angles = {0, 0, 0};
+	float add = LibVarValue("ig_shaftdropprice", "100");
+
+	igsd_num = igsh_num = 0;
+	if (!LibVarValue("ig_shaftdrop", "0") || !aasworld.reachability) return;
+	for (ent = AAS_NextBSPEntity(0); ent; ent = AAS_NextBSPEntity(ent)) {
+		if (!AAS_ValueForBSPEpairKey(ent, "classname", cls, sizeof(cls))) continue;
+		if (strcmp(cls, "func_plat") && strcmp(cls, "func_plat2")) continue;
+		if (!AAS_ValueForBSPEpairKey(ent, "model", mdl, sizeof(mdl)) || (model = atoi(mdl + 1)) <= 0) continue;
+		AAS_BSPModelMinsMaxsOrigin(model, angles, mins, maxs, origin);	/* the plat in its top position, as bspc saw it */
+		for (i = 1; i < aasworld.reachabilitysize; i++) {
+			aas_reachability_t *r = &aasworld.reachability[i];
+			int tt = r->traveltype & TRAVELTYPE_MASK;
+			if (tt != TRAVEL_WALKOFFLEDGE && tt != TRAVEL_JUMP) continue;
+			if (r->start[2] < maxs[2] || r->end[2] >= maxs[2] || r->traveltime < 3000) continue;
+			if (r->end[0] < mins[0] - 16 || r->end[0] > maxs[0] + 16 || r->end[1] < mins[1] - 16 || r->end[1] > maxs[1] + 16) continue;
+			r->traveltime = r->traveltime - 3000 + (int) add;
+			n++;
+			if (igsd_num < 64) { igsd_model[igsd_num] = model; VectorCopy(mins, igsd_mins[igsd_num]); VectorCopy(maxs, igsd_maxs[igsd_num]); igsd_reach[igsd_num++] = i; }
+			if (LibVarValue("ig_liftdebug", "0"))
+				botimport.Print(PRT_MESSAGE, "igshaft %d model %d from %.0f %.0f %.0f to %.0f %.0f %.0f -> area %d time %d\n", i, model,
+					r->start[0], r->start[1], r->start[2], r->end[0], r->end[1], r->end[2], r->areanum, r->traveltime);
+		}
+	}
+	if (n) botimport.Print(PRT_MESSAGE, "%d lift shaft drops repriced\n", n);
+	IG_ShaftHooks();
 }
 
 void IG_GapJumpsAtLoad(void)

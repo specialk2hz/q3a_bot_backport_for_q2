@@ -39,6 +39,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "l_struct.h"
 #include "aasfile.h"
 #include "../game_q3/botlib.h"
+#include "inv.h"				// IG: the inventory slots, for IG_HeldStayWeapon
 #include "../game_q3/be_aas.h"
 #include "be_aas_funcs.h"
 #include "be_interface.h"
@@ -1350,6 +1351,30 @@ int BotGetSecondGoal(int goalstate, bot_goal_t *goal)
 // Returns:					-
 // Changes Globals:		-
 //===========================================================================
+/* IG (libvar ig_weaponstay, with ig_botarm, when the game's weapons stay): a placed weapon the bot already
+ * holds is no item to go for -- weapons stay, so taking it again gives nothing (a dropped one still gives its
+ * ammo). Q3 knew no such rule, and its item weights still rated the weapon: bots with a railgun turned back
+ * for the railgun on the way to their flag (q2ctf1, Billy 2026-11-30: bots hooking toward a weapon, then
+ * changing their minds) */
+static int IG_HeldStayWeapon(iteminfo_t *iteminfo, levelitem_t *li, int *inventory)
+{
+	/* the inventory's slots (inv.h), not iteminfo->index: items.c numbers the items its own way (the
+	 * railgun 10 there, 16 in the inventory) */
+	static const struct { const char *cls; int inv; } w[] = {
+		{ "weapon_shotgun", INVENTORY_SHOTGUN }, { "weapon_supershotgun", INVENTORY_SUPERSHOTGUN },
+		{ "weapon_machinegun", INVENTORY_MACHINEGUN }, { "weapon_chaingun", INVENTORY_CHAINGUN },
+		{ "weapon_grenadelauncher", INVENTORY_GRENADELAUNCHER }, { "weapon_rocketlauncher", INVENTORY_ROCKETLAUNCHER },
+		{ "weapon_hyperblaster", INVENTORY_HYPERBLASTER }, { "weapon_railgun", INVENTORY_RAILGUN },
+		{ "weapon_bfg", INVENTORY_BFG10K },
+	};
+	int i;
+
+	if (!LibVarValue("ig_weaponstay", "0") || li->timeout || !inventory) return 0;
+	for (i = 0; i < (int) (sizeof(w) / sizeof(w[0])); i++)
+		if (!strcmp(iteminfo->classname, w[i].cls)) return inventory[w[i].inv] > 0;
+	return 0;
+}
+
 int BotChooseLTGItem(int goalstate, vec3_t origin, int *inventory, int travelflags)
 {
 	int areanum, t, weightnum;
@@ -1413,6 +1438,8 @@ int BotChooseLTGItem(int goalstate, vec3_t origin, int *inventory, int travelfla
 		iteminfo = &ic->iteminfo[li->iteminfo];
 		weightnum = gs->itemweightindex[iteminfo->number];
 		if (weightnum < 0)
+			continue;
+		if (IG_HeldStayWeapon(iteminfo, li, inventory))	// IG: ig_weaponstay
 			continue;
 
 #ifdef UNDECIDEDFUZZY
@@ -1552,6 +1579,9 @@ int IG_BotChooseArmItem(int goalstate, vec3_t origin, int travelflags, float (*w
 		if (weight <= 0)
 			continue;
 		t = AAS_AreaTravelTimeToGoalArea(areanum, origin, li->goalareanum, travelflags);
+		if (LibVarValue("ig_armdebug", "0") >= 2 && !strcmp(iteminfo->classname, "weapon_railgun"))
+			botimport.Print(PRT_MESSAGE, "igarmitem rail at %.0f %.0f %.0f area %d -> item area %d tt %d maxtt %d dist %.0f avoid %.1f\n",
+				origin[0], origin[1], origin[2], areanum, li->goalareanum, t, maxtt, Distance(origin, li->goalorigin), BotAvoidGoalTime(goalstate, li->number));
 		if (t <= 0 || (maxtt > 0 && t > maxtt))
 			continue;
 		avoidtime = BotAvoidGoalTime(goalstate, li->number);
@@ -1660,6 +1690,8 @@ int BotChooseNBGItem(int goalstate, vec3_t origin, int *inventory, int travelfla
 		iteminfo = &ic->iteminfo[li->iteminfo];
 		weightnum = gs->itemweightindex[iteminfo->number];
 		if (weightnum < 0)
+			continue;
+		if (IG_HeldStayWeapon(iteminfo, li, inventory))	// IG: ig_weaponstay
 			continue;
 		//
 #ifdef UNDECIDEDFUZZY

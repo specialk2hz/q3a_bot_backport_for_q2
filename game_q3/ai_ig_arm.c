@@ -56,6 +56,8 @@ int BotGetItemLongTermGoal(bot_state_t *bs, int tfl, bot_goal_t *goal);
 static struct {
 	int		active, rail, railgot;	/* arming up; of which a top-up detour; its item reached */
 	int		lifeset, railwant;		/* this life's roll for the railgun detour, made at its start */
+	int		railitem;				/* this detour is the railgun trip */
+	bot_goal_t armgoal;				/* the arm item chosen, put back after a detour (a nearby item's) */
 	float	since, cool, goaltime, railcheck;
 	int		fresh;
 } igarm[MAX_CLIENTS];
@@ -84,11 +86,14 @@ static int IG_ArmFit(bot_state_t *bs)
 }
 
 /* how much an arming-up bot wants an item (0: not at all); weapons stay in CTF, so a gun it has is ammo only */
+static int IG_ArmOwnHalf(bot_state_t *bs, const vec3_t org);
 static float IG_ArmWant(const char *cls, const vec3_t org, void *ctx)
 {
 	bot_state_t *bs = ctx;
 	int armed = IG_ArmArmed(bs), hurt = INV(INVENTORY_HEALTH) < 80, bare = INV(INVENTORY_ARMOR) < 50;
 	float body = armed ? 1 : 0.5f;	/* unarmed: guns first */
+
+	if (bs->ltgtype == LTG_DEFENDKEYAREA && !IG_ArmOwnHalf(bs, org)) return 0;	/* a defender: its own half's */
 
 	if (!strcmp(cls, "weapon_rocketlauncher")) return INV(INVENTORY_ROCKETLAUNCHER) ? 0 : 1.0f;
 	if (!strcmp(cls, "weapon_railgun")) return INV(INVENTORY_RAILGUN) ? 0 : 1.0f;
@@ -135,14 +140,47 @@ static int IG_ArmOwnHalf(bot_state_t *bs, const vec3_t org)
 	return Distance(org, own->origin) <= Distance(org, enemy->origin);
 }
 
+/* the bot at its own base: within ig_armrailbase (900) units of its flag (Billy: the rail room is off the flag
+ * room, down the lift) -- railgun trips begun from the water or the middle, near it only through the walls,
+ * ran out of time on the long way round */
+static int IG_ArmAtBase(bot_state_t *bs)
+{
+	bot_goal_t *own = BotTeam(bs) == TEAM_RED ? &ctf_redflag : BotTeam(bs) == TEAM_BLUE ? &ctf_blueflag : NULL;
+
+	if (gametype != GT_CTF || !own || !own->areanum) return 1;
+	return Distance(bs->origin, own->origin) < LibVarValue("ig_armrailbase", "900");
+}
+
 static float IG_ArmWantRail(const char *cls, const vec3_t org, void *ctx)
 {
 	bot_state_t *bs = ctx;
-	return !strcmp(cls, "weapon_railgun") && !INV(INVENTORY_RAILGUN) && igarm[bs->client].railwant && IG_ArmOwnHalf(bs, org) ? 1.0f : 0;
+	return !strcmp(cls, "weapon_railgun") && !INV(INVENTORY_RAILGUN) && igarm[bs->client].railwant && IG_ArmOwnHalf(bs, org) && IG_ArmAtBase(bs) ? 1.0f : 0;
 }
 
 /* the top-up detour (Billy, 2026-11-29: bots walked past the flag room's power shield and yellow armour
  * when not on full armour; and more railgun): what an armed, fit bot still lacks, when it is near */
+/* the base's rocket launcher, armed or not, before the railgun (Billy, 2026-11-30: weapons stay, so every
+ * spawn and every pass through the base should take it; a bot armed by a railgun or chaingun on its way
+ * walked by it) */
+static float IG_ArmWantRL(const char *cls, const vec3_t org, void *ctx)
+{
+	bot_state_t *bs = ctx;
+
+	return !strcmp(cls, "weapon_rocketlauncher") && !INV(INVENTORY_ROCKETLAUNCHER) && IG_ArmOwnHalf(bs, org) && IG_ArmAtBase(bs) ? 1.0f : 0;
+}
+
+/* spare ammo for the power weapons it holds, close by: the box beside the base's rocket launcher before the
+ * railgun trip, the slugs beside the railgun before the way back (Billy, 2026-11-30) */
+static float IG_ArmWantAmmo(const char *cls, const vec3_t org, void *ctx)
+{
+	bot_state_t *bs = ctx;
+
+	if (!IG_ArmOwnHalf(bs, org)) return 0;
+	if (!strcmp(cls, "ammo_rockets")) return INV(INVENTORY_ROCKETLAUNCHER) && INV(INVENTORY_ROCKETS) < 15 ? 1.0f : 0;
+	if (!strcmp(cls, "ammo_slugs")) return INV(INVENTORY_RAILGUN) && INV(INVENTORY_SLUGS) < 20 ? 1.0f : 0;
+	return 0;
+}
+
 static float IG_ArmWantTopup(const char *cls, const vec3_t org, void *ctx)
 {
 	bot_state_t *bs = ctx;
@@ -151,7 +189,8 @@ static float IG_ArmWantTopup(const char *cls, const vec3_t org, void *ctx)
 	if (!IG_ArmOwnHalf(bs, org)) return 0;
 	/* ammo for a power weapon it is low on (Billy, 2026-11-30: bots low on rockets walked past the flag room's) */
 	if (!strcmp(cls, "ammo_rockets")) return INV(INVENTORY_ROCKETLAUNCHER) && INV(INVENTORY_ROCKETS) < 15 ? 0.9f : 0;
-	if (!strcmp(cls, "ammo_slugs")) return INV(INVENTORY_RAILGUN) && INV(INVENTORY_SLUGS) < 10 ? 0.9f : 0;
+	if (!strcmp(cls, "ammo_slugs")) return INV(INVENTORY_RAILGUN) && INV(INVENTORY_SLUGS) < 20 ? 0.9f : 0;
+	if (LibVarValue("ig_armdrill", "0")) return 0;	/* the re-arm drill: its four items only (Billy, 2026-11-30) */
 	if (!strcmp(cls, "ammo_cells")) return (INV(INVENTORY_HYPERBLASTER) || INV(INVENTORY_BFG10K)) && INV(INVENTORY_CELLS) < 75 ? 0.8f : 0;
 	if (!strcmp(cls, "ammo_bullets")) return INV(INVENTORY_CHAINGUN) && INV(INVENTORY_BULLETS) < 100 ? 0.7f : 0;
 
@@ -163,13 +202,38 @@ static float IG_ArmWantTopup(const char *cls, const vec3_t org, void *ctx)
 	return 0;
 }
 
+/* AIEnter_Respawn (ai_dmnet.c): a death. The next life rolls the railgun again and keeps nothing of this
+ * one's: until 2026-11-30 the reset sat in IG_ArmUpWanted, which never runs on a dead bot -- the railgun
+ * roll was made once a game, and a trip a bot died on (the railgun's, re-aimed for 25 s) or a cooldown
+ * carried into the next life sent the fresh spawn after the old goal, past its base's rocket launcher */
+void IG_ArmRespawn(bot_state_t *bs)
+{
+	int c = bs->client;
+
+	if (c < 0 || c >= MAX_CLIENTS) return;
+	igarm[c].lifeset = 0;
+	igarm[c].active = igarm[c].rail = igarm[c].railitem = 0;
+	igarm[c].armgoal.number = 0;
+	igarm[c].cool = igarm[c].railcheck = 0;
+}
+
+/* B2: on an arm-up or top-up trip? Its nearby-item detours stay within ig_armnbgrange (100; BotNearbyGoal):
+ * a defender's 400 took bots on q2ctf1's railgun trip out of the lift shaft for the health above, and
+ * back down, till the trip ran out (2026-11-30) */
+int IG_ArmTripOn(bot_state_t *bs)
+{
+	int c = bs->client;
+
+	return IG_ArmOn() && c >= 0 && c < MAX_CLIENTS && igarm[c].active;
+}
+
 /* B2: is this bot arming up (state kept per client)? Every think, from BotLongTermGoal */
 int IG_ArmUpWanted(bot_state_t *bs)
 {
-	int c = bs->client, need;
+	int c = bs->client, need, rl;
 	float now = FloatTime();
 
-	if (c >= 0 && c < MAX_CLIENTS && BotIsDead(bs)) igarm[c].lifeset = 0;	/* the next life rolls again */
+	/* (a new life is marked by IG_ArmRespawn: this runs only while the bot is alive) */
 	if (!IG_ArmOn() || c < 0 || c >= MAX_CLIENTS || BotIsDead(bs)) return 0;
 	/* the railgun detour is a choice made once a life (Billy, 2026-11-30: the bots kept going down to the
 	 * railgun room -- weapons stay, so a fresh life never has one, and every life went down the lift):
@@ -177,19 +241,34 @@ int IG_ArmUpWanted(bot_state_t *bs)
 	if (!igarm[c].lifeset) {
 		igarm[c].lifeset = 1;
 		igarm[c].railwant = random() < LibVarValue("ig_armrailchance", "1");
+		igarm[c].railitem = 0;
 	}
-	if (BotCTFCarryingFlag(bs) || bs->ltgtype == LTG_DEFENDKEYAREA) {
+	/* defenders arm up too, from their own half (IG_ArmWant): skipped until 2026-11-30, a defender went
+	 * straight to its flag with what it had -- one bot a team is a defender, and never took its base's
+	 * rocket launcher (Billy: every spawn re-arms) */
+	if (BotCTFCarryingFlag(bs) || (bs->ltgtype == LTG_DEFENDKEYAREA && !LibVarValue("ig_armdefend", "1"))) {
 		igarm[c].active = 0;
 		return 0;
 	}
 	need = !IG_ArmArmed(bs) || !IG_ArmFit(bs);
 	if (igarm[c].active && igarm[c].rail) {	/* the top-up detour: till its item is reached, or 15 s */
-		if (need) igarm[c].rail = 0;		/* hurt or out of ammo on the way: a real arm-up now */
-		else if (igarm[c].railgot || now - igarm[c].since > 15) {
+		/* (the railgun trip goes on through a scratch: it gives way only when unarmed or badly hurt) */
+		if (need && (!igarm[c].railitem || !IG_ArmArmed(bs) || INV(INVENTORY_HEALTH) + INV(INVENTORY_ARMOR) < 50)) {	/* hurt or out of ammo on the way: a real arm-up now */
+			if (LibVarValue("ig_armdebug", "0")) BotAI_Print(PRT_MESSAGE, "igarm %d topup end need after %.1f\n", c, now - igarm[c].since);
+			igarm[c].rail = 0;
+		}
+		else if (igarm[c].railgot || now - igarm[c].since > (igarm[c].railitem ? 25 : 15)) {
 			/* came back without the railgun: no second try this life (Billy: down, back up without it, down
 			 * again -- the floor beside the raised lift; the item's own goal reached but not the railgun) */
-			if (!INV(INVENTORY_RAILGUN)) igarm[c].railwant = 0;
+			if (igarm[c].railitem && !INV(INVENTORY_RAILGUN)) igarm[c].railwant = 0;	/* (a railgun trip's: an armour or ammo trip's end leaves it) */
+			if (LibVarValue("ig_armdebug", "0"))
+				BotAI_Print(PRT_MESSAGE, "igarm %d topup end %s after %.1f at %.0f %.0f %.0f\n", c, INV(INVENTORY_RAILGUN) ? "railgun" : igarm[c].railgot ? "reached" : "timeout",
+					now - igarm[c].since, bs->origin[0], bs->origin[1], bs->origin[2]);
 			igarm[c].active = igarm[c].rail = 0;
+			/* the trip's item goal off the stack: left there, the stock item goal took it up again -- the bot
+			 * turned back for a railgun it already had (Billy, 2026-11-30: bots hooking toward an item,
+			 * then changing their minds) */
+			trap_BotEmptyGoalStack(bs->gs);
 			bs->ltg_time = 0;
 			return 0;
 		} else return 1;
@@ -197,18 +276,35 @@ int IG_ArmUpWanted(bot_state_t *bs)
 	if (!igarm[c].active) {
 		if (!need) {
 			if (!LibVarValue("ig_armtopup", "1") || now < igarm[c].railcheck) return 0;
-			igarm[c].railcheck = now + LibVarValue("ig_armtopwait", "4");
+			/* every ig_armtopwait (4) s; at its own base every 0.5 s -- a bot that took its rocket launcher
+			 * in passing had left the base before the 4 s look came round */
+			igarm[c].railcheck = now + (IG_ArmAtBase(bs) ? 0.5f : LibVarValue("ig_armtopwait", "4"));
 			/* pushed over the current goal, which comes back once the item is reached */
-			/* the railgun first, from up to ig_armraildist (1200) units; armour, the power shield and a
+			/* the railgun first, from up to ig_armraildist (1200) units, no route-time limit (ig_armrailtt 0): the
+			 * navigation knows no way down a lift (bspc builds the plats raised, the shaft covered) and prices
+			 * the trip from the base 38 s the long way round, which a bot runs in 7 s, dropping down the open
+			 * shaft; only from the bot's own base, so the railgun is truly near; armour, the power shield and a
 			 * megahealth only close by, ig_armtopdist (600): all of them from 1200 had teams turtling --
 			 * captures 5.0 -> 3.2 / 10 min on q2ctf1, railgun pickups halved */
-			if (!IG_BotChooseArmItem(bs->gs, bs->origin, bs->tfl, IG_ArmWantRail, bs, (int)(LibVarValue("ig_armtoptt", "45") * 100), LibVarValue("ig_armraildist", "1200")) &&
+			/* the base's rocket launcher before all of them, within ig_armtopdist */
+			rl = IG_BotChooseArmItem(bs->gs, bs->origin, bs->tfl, IG_ArmWantRL, bs, 0, LibVarValue("ig_armrldist", "800"));
+			/* then spare ammo within ig_armammodist (800: q2ctf1's rockets on the ledge by the lift), then the
+			 * railgun, then the rest */
+			if (!rl) rl = IG_BotChooseArmItem(bs->gs, bs->origin, bs->tfl, IG_ArmWantAmmo, bs, 0, LibVarValue("ig_armammodist", "800"));
+			igarm[c].railitem = !rl && IG_BotChooseArmItem(bs->gs, bs->origin, bs->tfl, IG_ArmWantRail, bs, (int)(LibVarValue("ig_armrailtt", "0") * 100), LibVarValue("ig_armraildist", "1200"));
+			if (!rl && !igarm[c].railitem &&
 				!IG_BotChooseArmItem(bs->gs, bs->origin, bs->tfl, IG_ArmWantTopup, bs, (int)(LibVarValue("ig_armtoptt", "45") * 100), LibVarValue("ig_armtopdist", "600")))
 				return 0;
 			igarm[c].active = igarm[c].rail = 1;
 			igarm[c].railgot = 0;
+			trap_BotGetTopGoal(bs->gs, &igarm[c].armgoal);
+			if (LibVarValue("ig_armdebug", "0")) {
+				bot_goal_t tg;
+				trap_BotGetTopGoal(bs->gs, &tg);
+				BotAI_Print(PRT_MESSAGE, "igarm %d topup start at %.0f %.0f %.0f for %.0f %.0f %.0f railwant %d\n", c, bs->origin[0], bs->origin[1], bs->origin[2], tg.origin[0], tg.origin[1], tg.origin[2], igarm[c].railwant);
+			}
 			igarm[c].since = now;
-			igarm[c].goaltime = now + 15;
+			igarm[c].goaltime = now + (igarm[c].railitem ? 25 : 15);
 			return 1;
 		}
 		if (now < igarm[c].cool) return 0;
@@ -220,7 +316,9 @@ int IG_ArmUpWanted(bot_state_t *bs)
 	}
 	if (!need || now - igarm[c].since > LibVarValue("ig_armmax", "30")) {
 		igarm[c].active = 0;
+		igarm[c].railcheck = 0;	/* armed: look for the railgun at once, still at base (the 4 s look came too late) */
 		if (need) igarm[c].cool = now + LibVarValue("ig_armcool", "15");
+		trap_BotEmptyGoalStack(bs->gs);	/* (the arm item's goal with it) */
 		bs->ltg_time = 0;	/* the usual goal chosen afresh */
 		return 0;
 	}
@@ -228,32 +326,76 @@ int IG_ArmUpWanted(bot_state_t *bs)
 }
 
 /* B2: the arming bot's long-term goal: the arm item, or (none up) the usual item goal -- not a team task */
+/* The arm item chosen, on top of the goal stack again: a nearby item's detour (the stock BotNearbyGoal) pushes
+ * and pops its own goal, and a trip that then chose afresh found its item on the avoid list its pick had put
+ * it on -- a red bot near its rocket launcher settled for the chaingun (Billy, 2026-11-30: bots hooking toward
+ * the rocket launcher, then going elsewhere) */
+static int IG_ArmResume(bot_state_t *bs, bot_goal_t *goal)
+{
+	int c = bs->client;
+
+	if (!trap_BotGetTopGoal(bs->gs, goal) || goal->number != igarm[c].armgoal.number) {
+		trap_BotPushGoal(bs->gs, &igarm[c].armgoal);
+		*goal = igarm[c].armgoal;
+	}
+	return 1;
+}
+
 int IG_ArmUpGoal(bot_state_t *bs, int tfl, bot_goal_t *goal)
 {
 	int c = bs->client;
 	float now = FloatTime();
 
-	if (igarm[c].rail) {	/* the top-up detour: one item, then the task again */
-		if (trap_BotGetTopGoal(bs->gs, goal) && !BotReachedGoal(bs, goal) && igarm[c].goaltime >= now) return 1;
-		igarm[c].railgot = 1;
-		trap_BotPopGoal(bs->gs);
-		bs->ltg_time = 0;
-		return BotGetItemLongTermGoal(bs, tfl, goal);
-	}
-	if (igarm[c].fresh || !trap_BotGetTopGoal(bs->gs, goal) || BotReachedGoal(bs, goal) || igarm[c].goaltime < now) {
-		igarm[c].fresh = 0;
-		trap_BotPopGoal(bs->gs);
-		if (IG_BotChooseArmItem(bs->gs, bs->origin, tfl, IG_ArmWant, bs, 0, 0)) {
-			igarm[c].goaltime = now + 10;
-			return trap_BotGetTopGoal(bs->gs, goal);
+	if (igarm[c].rail && igarm[c].railitem) {	/* the railgun trip: till the bot has it */
+		if (INV(INVENTORY_RAILGUN) || igarm[c].goaltime < now) {
+			igarm[c].railgot = 1;
+			trap_BotEmptyGoalStack(bs->gs);
+			bs->ltg_time = 0;
+			return BotGetItemLongTermGoal(bs, tfl, goal);
 		}
+		return IG_ArmResume(bs, goal);
+	}
+	if (igarm[c].rail) {	/* the top-up detour: one item, then the task again */
+		/* done when touched, not when BotReachedGoal says so: that also ends a goal whose spot is in view
+		 * with the item not seen, which ended railgun trips at the bottom of q2ctf1's lift shaft, looking up
+		 * the corridor to the rail room -- 16 of 19 trips came back without it (2026-11-30) */
+		if (!trap_BotTouchingGoal(bs->origin, &igarm[c].armgoal) && igarm[c].goaltime >= now) return IG_ArmResume(bs, goal);
+		igarm[c].railgot = 1;
+		trap_BotEmptyGoalStack(bs->gs);
 		bs->ltg_time = 0;
 		return BotGetItemLongTermGoal(bs, tfl, goal);
 	}
-	return 1;
+	/* the arm-up proper: its item till touched (BotReachedGoal's spot-in-view ended these early too) or 10 s */
+	if (igarm[c].fresh || !igarm[c].armgoal.number || trap_BotTouchingGoal(bs->origin, &igarm[c].armgoal) || igarm[c].goaltime < now) {
+		igarm[c].fresh = 0;
+		trap_BotEmptyGoalStack(bs->gs);
+		/* at its base, the rocket launcher there first (weapons stay: every spawn's) */
+		if (IG_BotChooseArmItem(bs->gs, bs->origin, tfl, IG_ArmWantRL, bs, 0, LibVarValue("ig_armrldist", "800")) ||
+			IG_BotChooseArmItem(bs->gs, bs->origin, tfl, IG_ArmWant, bs, 0, 0)) {
+			igarm[c].goaltime = now + 10;
+			trap_BotGetTopGoal(bs->gs, &igarm[c].armgoal);
+			*goal = igarm[c].armgoal;
+			return 1;
+		}
+		igarm[c].armgoal.number = 0;
+		bs->ltg_time = 0;
+		return BotGetItemLongTermGoal(bs, tfl, goal);
+	}
+	return IG_ArmResume(bs, goal);
 }
 
 /* B2: unarmed bots never chase (BotWantsToChase) */
+/* The re-arm drill (libvar ig_armdrill, pushed from the game cvar; src/ig/ig_armdrill.c): once the bot holds
+ * the rocket launcher with 15 rockets and the railgun with 20 slugs, back to its own flag (Billy, 2026-11-30:
+ * to show the whole re-arm, base to base) */
+int IG_ArmDrillGoal(bot_state_t *bs, bot_goal_t *goal)
+{
+	if (!LibVarValue("ig_armdrill", "0") || !IG_ArmOn()) return 0;
+	if (!INV(INVENTORY_ROCKETLAUNCHER) || INV(INVENTORY_ROCKETS) < 15 || !INV(INVENTORY_RAILGUN) || INV(INVENTORY_SLUGS) < 20) return 0;
+	Com_Memcpy(goal, BotTeam(bs) == TEAM_RED ? &ctf_redflag : &ctf_blueflag, sizeof(*goal));
+	return 1;
+}
+
 int IG_ArmUnarmed(bot_state_t *bs)
 {
 	return IG_ArmOn() && !BotCTFCarryingFlag(bs) && !IG_ArmArmed(bs);

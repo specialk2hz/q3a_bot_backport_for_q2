@@ -37,6 +37,8 @@ int IG_PadApproach2(int client, vec3_t start, vec3_t end);
 void IG_PadReachAtLoad(void);	/* IG-43 */
 void IG_BlockedResize(void);	/* IG-43, IG-46 */
 void IG_GapJumpsAtLoad(void);	/* IG-46, be_ig_jump.c */
+void IG_ShaftDropsAtLoad(void);	/* lift shafts, be_ig_jump.c */
+int IG_ShaftHookBlocked(int reachnum, const vec3_t origin, int client);
 int IG_PadReachList(int *out, int max);
 void IG_GrappleBlocked(int reachnum);
 void IG_GrappleAim(const vec3_t eye, const vec3_t anchor, float lift, int passent, vec3_t viewdir);

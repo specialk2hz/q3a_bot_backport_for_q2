@@ -1393,6 +1393,15 @@ void BotCheckBlocked(bot_movestate_t *ms, vec3_t dir, int checkbottom, bot_mover
 	{
 		result->blocked = true;
 		result->blockentity = trace.ent;
+		/* IG (ig_shafthook, with ig_botnav): a plat's edge a step too high, on the ground: up onto it. At
+		 * the foot of q2ctf1's red shaft a bot stood in the 17-unit pit beside the lowered plat, called
+		 * blocked by it, and waited till the stuck kill (8 a three-match bench, 2026-11-30) */
+		if (LibVarValue("ig_shafthook", "0") && (ms->moveflags & MFL_ONGROUND))
+		{
+			int mn = AAS_EntityModelindex(trace.ent);
+			if (mn > 0 && mn < MAX_MODELS && (modeltypes[mn] == MODELTYPE_FUNC_PLAT || modeltypes[mn] == MODELTYPE_FUNC_PLAT2))
+				EA_Jump(ms->client);
+		} //end if
 #ifdef DEBUG
 		//botimport.Print(PRT_MESSAGE, "%d: BotCheckBlocked: I'm blocked\n", ms->client);
 #endif //DEBUG
@@ -3962,7 +3971,8 @@ static int IG_PadDrill(bot_movestate_t *ms, bot_moveresult_t *result)
 					if (vs2 && *vs2) for (nvia = 1, q = vs2; (q = strpbrk(q, ",+")); q++) nvia++;
 					if (igpd.via < nvia) VectorSet(dir, 9999, 0, 0);
 				}
-				if (VectorLength(dir) < 150 && fabs(ms->origin[2] - gz) < 64) {
+				/* within ig_paddrillradius (150) across and 64 up or down: 24 is touching an item */
+				if (VectorLength(dir) < LibVarValue("ig_paddrillradius", "150") && fabs(ms->origin[2] - gz) < 64) {
 					botimport.Print(PRT_MESSAGE, "igpaddrill route ok time %.2f padin %d pad %d padtop %d\n", now - igpd.t0, igpd.padin, igpd.launched, igpd.padtop);
 					igpd.phase = 3; igpd.t0 = now;
 					return 1;
@@ -4165,6 +4175,22 @@ void BotMoveToGoal(bot_moveresult_t *result, int movestate, bot_goal_t *goal, in
 				if (!modeltype && ig_modelwall[modelnum] && LibVarValue("ig_funcwall", "0"))
 					modeltype = MODELTYPE_FUNC_STATIC;
 
+				/* IG (ig_shafthook, with ig_botnav): a plat resting at the bottom of its shaft is the
+				 * floor down there, not a ride: the route picks the ride, the hook up the shaft
+				 * (be_ig_jump.c) or the walk on -- stock Q3 put the bot on the ride whatever it chose */
+				if ((modeltype == MODELTYPE_FUNC_PLAT || modeltype == MODELTYPE_FUNC_PLAT2) && LibVarValue("ig_shafthook", "0"))
+				{
+					int rn = AAS_NextModelReachability(0, modelnum);
+					if (rn)
+					{
+						AAS_ReachabilityFromNum(rn, &reach);
+						/* (resting at the bottom only: one that has started up is ridden -- stepped off,
+						 * a bot waited for it to come back down, stepped on again, round and round) */
+						if (ms->origin[2] < reach.end[2] - 64 && MoverDown(&reach) && (!ms->lastreachnum ||
+							(AAS_ReachabilityFromNum(ms->lastreachnum, &reach), (reach.traveltype & TRAVELTYPE_MASK) != TRAVEL_ELEVATOR)))
+							modeltype = MODELTYPE_FUNC_STATIC;
+					} //end if
+				} //end if
 				if (modeltype == MODELTYPE_FUNC_PLAT || modeltype == MODELTYPE_FUNC_PLAT2)
 				{
 					AAS_ReachabilityFromNum(ms->lastreachnum, &reach);
@@ -4438,6 +4464,11 @@ void BotMoveToGoal(bot_moveresult_t *result, int movestate, bot_goal_t *goal, in
 		if (reachnum)
 		{
 			//get the reachability from the number
+			/* IG (ig_shafthook): a hook up a shaft its raised plat closes -- the ride, which calls it down */
+			{
+				int ride = IG_ShaftHookBlocked(reachnum, ms->origin, ms->client);
+				if (ride) { reachnum = ride; ms->lastreachnum = ride; }
+			}
 			AAS_ReachabilityFromNum(reachnum, &reach);
 			result->traveltype = reach.traveltype;
 			//

@@ -208,6 +208,8 @@ int BotNearbyGoal(bot_state_t *bs, int tfl, bot_goal_t *ltg, float range) {
 			range = 50;
 		}
 	}
+	if (IG_ArmTripOn(bs) && range > LibVarValue("ig_armnbgrange", "100"))	/* IG: B2, an arm trip's detours stay short */
+		range = LibVarValue("ig_armnbgrange", "100");
 	//
 	ret = trap_BotChooseNBGItem(bs->gs, bs->origin, bs->inventory, tfl, ltg, range);
 	/*
@@ -1052,6 +1054,7 @@ int BotLongTermGoal(bot_state_t *bs, int tfl, int retreat, bot_goal_t *goal) {
 
 	//FIXME: also have air long term goals?
 	//
+	if (IG_ArmDrillGoal(bs, goal)) return 1;	/* IG: the re-arm drill (ig_armdrill) */
 	if (IG_ArmUpWanted(bs)) return IG_ArmUpGoal(bs, tfl, goal);	/* IG: B2, arming up before any task (ig_arm) */
 	//if the bot is leading someone and not retreating
 	if (bs->lead_time > 0 && !retreat) {
@@ -1238,6 +1241,7 @@ AIEnter_Respawn
 */
 void AIEnter_Respawn(bot_state_t *bs, char *s) {
 	BotRecordNodeSwitch(bs, "respawn", "", s);
+	IG_ArmRespawn(bs);	/* IG: B2, the next life arms up afresh */
 	//reset some states
 	trap_BotResetMoveState(bs->ms);
 	trap_BotResetGoalState(bs->gs);
