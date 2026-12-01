@@ -229,6 +229,17 @@ void IG_ArmRespawn(bot_state_t *bs)
 	igarm[c].cool = igarm[c].railcheck = 0;
 }
 
+/* the arm item just chosen, logged (libvar ig_armgoallog 1): for counting teammates who go for the same item
+ * (tools/igbrainstat.py --races; the 2026-12-01 design's question on claims between mates) */
+static void IG_ArmGoalLog(bot_state_t *bs, const char *kind)
+{
+	char name[48];
+
+	if (!LibVarValue("ig_armgoallog", "0") || !igarm[bs->client].armgoal.number) return;
+	trap_BotGoalName(igarm[bs->client].armgoal.number, name, sizeof(name));
+	BotAI_Print(PRT_MESSAGE, "igarmgoal %d team %d %s item %d %s\n", bs->client, BotTeam(bs), kind, igarm[bs->client].armgoal.number, name);
+}
+
 /* B2: on an arm-up or top-up trip? Its nearby-item detours stay within ig_armnbgrange (100; BotNearbyGoal):
  * a defender's 400 took bots on q2ctf1's railgun trip out of the lift shaft for the health above, and
  * back down, till the trip ran out (2026-11-30) */
@@ -310,6 +321,7 @@ int IG_ArmUpWanted(bot_state_t *bs)
 			igarm[c].active = igarm[c].rail = 1;
 			igarm[c].railgot = 0;
 			trap_BotGetTopGoal(bs->gs, &igarm[c].armgoal);
+			IG_ArmGoalLog(bs, igarm[c].railitem ? "rail" : "topup");
 			if (LibVarValue("ig_armdebug", "0")) {
 				bot_goal_t tg;
 				trap_BotGetTopGoal(bs->gs, &tg);
@@ -386,6 +398,7 @@ int IG_ArmUpGoal(bot_state_t *bs, int tfl, bot_goal_t *goal)
 			IG_BotChooseArmItem(bs->gs, bs->origin, tfl, IG_ArmWant, bs, 0, 0)) {
 			igarm[c].goaltime = now + 10;
 			trap_BotGetTopGoal(bs->gs, &igarm[c].armgoal);
+			IG_ArmGoalLog(bs, "rearm");
 			*goal = igarm[c].armgoal;
 			return 1;
 		}
