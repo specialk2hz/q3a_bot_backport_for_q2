@@ -51,6 +51,8 @@ of the License, or (at your option) any later version.
 
 float IG_BotWeaponWeight(int weaponstate, int *inventory, int weapon);
 int IG_BotChooseArmItem(int goalstate, vec3_t origin, int travelflags, float (*want)(const char *classname, const vec3_t origin, void *ctx), void *ctx, int maxtt, float maxdist);
+int IG_BotChooseArmItemDetour(int goalstate, vec3_t origin, int travelflags, float (*want)(const char *classname, const vec3_t origin, void *ctx), void *ctx,
+							  int goalarea, const float *goalorigin, int maxdetour);
 float LibVarValue(const char *var_name, const char *value);
 int BotReachedGoal(bot_state_t *bs, bot_goal_t *goal);
 int BotGetItemLongTermGoal(bot_state_t *bs, int tfl, bot_goal_t *goal);
@@ -79,8 +81,18 @@ int IG_ArmArmed(bot_state_t *bs)
 		   (INV(INVENTORY_HYPERBLASTER) > 0 && INV(INVENTORY_CELLS) >= 50);
 }
 
+/* The ready rule (libvar ig_armready, 0 -- off: attackers waited, captures 4.3 -> 3.4 / 10 min over 24 x 10 min; the 2026-12-01 design): an attacker leaves only ready -- a power weapon
+ * with ammo, health ig_armreadyhealth (90), armour ig_armreadyarmour (25); not maxed. Everyone else is fit at
+ * health + armour of ig_armfit (80), as before. */
+static int IG_ArmReadyRule(bot_state_t *bs)
+{
+	return LibVarValue("ig_armready", "0") && (bs->ltgtype == LTG_GETFLAG || bs->ltgtype == LTG_ATTACKENEMYBASE);
+}
+
 static int IG_ArmFit(bot_state_t *bs)
 {
+	if (IG_ArmReadyRule(bs))
+		return INV(INVENTORY_HEALTH) >= LibVarValue("ig_armreadyhealth", "90") && INV(INVENTORY_ARMOR) >= LibVarValue("ig_armreadyarmour", "25");
 	return INV(INVENTORY_HEALTH) + INV(INVENTORY_ARMOR) >= LibVarValue("ig_armfit", "80");
 }
 
@@ -89,7 +101,8 @@ static int IG_ArmOwnHalf(bot_state_t *bs, const vec3_t org);
 static float IG_ArmWant(const char *cls, const vec3_t org, void *ctx)
 {
 	bot_state_t *bs = ctx;
-	int armed = IG_ArmArmed(bs), hurt = INV(INVENTORY_HEALTH) < 80, bare = INV(INVENTORY_ARMOR) < 50;
+	int armed = IG_ArmArmed(bs), bare = INV(INVENTORY_ARMOR) < 50;
+	int hurt = INV(INVENTORY_HEALTH) < (IG_ArmReadyRule(bs) ? LibVarValue("ig_armreadyhealth", "90") : 80);	/* (an attacker under the ready rule's health) */
 	float body = armed ? 1 : 0.5f;	/* unarmed: guns first -- but body and combat armour come before the
 									 * hyperblaster and its cells (Billy, 2026-12-01: bots in q2ctf1's water took
 									 * those and swam past the body armour) */
@@ -165,9 +178,12 @@ static float IG_ArmWantRail(const char *cls, const vec3_t org, void *ctx)
 /* an item in the bot's own base: within ig_armrailbase (900) of its flag -- "its own half" took q2ctf1 bots from
  * the rail room to the cells under the middle pool, where they swam and hooked about (Billy on 27913, 2026-11-30:
  * all the bots stuck) */
+static int igarm_anywhere;	/* the base-only rule off while the detour choosers run (IG_ArmDetourChoose) */
 static int IG_ArmBaseItem(bot_state_t *bs, const vec3_t org)
 {
 	bot_goal_t *own = BotTeam(bs) == TEAM_RED ? &ctf_redflag : BotTeam(bs) == TEAM_BLUE ? &ctf_blueflag : NULL;
+
+	if (igarm_anywhere) return 1;
 
 	if (gametype != GT_CTF || !own || !own->areanum) return IG_ArmOwnHalf(bs, org);
 	return Distance(org, own->origin) < LibVarValue("ig_armrailbase", "900");
@@ -211,6 +227,61 @@ static float IG_ArmWantTopup(const char *cls, const vec3_t org, void *ctx)
 	if (!strcmp(cls, "item_armor_jacket")) return armour < 50 ? 0.4f : 0;
 	if (!strcmp(cls, "item_health_mega")) return health < 100 ? 0.8f : 0;
 	return 0;
+}
+
+/* Detour pricing (libvar ig_armdetour, 1; the 2026-12-01 design: needs priced by detour, re-arm anywhere): a
+ * top-up is the item that adds least to the bot's way to its task's goal -- route to the item + from it to
+ * the goal - the direct route -- within ig_armdetourmax (5) s, wherever it lies; it replaced the distance
+ * limits and the own-base rule (items within 900 of the bot's flag, rocket launcher 800, ammo 800, armour and
+ * the rest 600 and 45 s of route). The railgun trip keeps its own rule. */
+static int IG_ArmTaskGoal(bot_state_t *bs, bot_goal_t *goal)
+{
+	bot_goal_t *own = BotTeam(bs) == TEAM_RED ? &ctf_redflag : BotTeam(bs) == TEAM_BLUE ? &ctf_blueflag : NULL;
+	bot_goal_t *enemy = BotTeam(bs) == TEAM_RED ? &ctf_blueflag : BotTeam(bs) == TEAM_BLUE ? &ctf_redflag : NULL;
+
+	switch (bs->ltgtype) {
+	case LTG_GETFLAG: case LTG_RETURNFLAG: case LTG_ATTACKENEMYBASE:
+		if (gametype == GT_CTF && enemy && enemy->areanum) { *goal = *enemy; return 1; }
+		break;
+	case LTG_RUSHBASE:
+		if (gametype == GT_CTF && own && own->areanum) { *goal = *own; return 1; }
+		break;
+	case LTG_DEFENDKEYAREA: case LTG_TEAMACCOMPANY: case LTG_TEAMHELP: case LTG_CAMP: case LTG_CAMPORDER:
+		if (bs->teamgoal.areanum) { *goal = bs->teamgoal; return 1; }
+		break;
+	}
+	return 0;
+}
+
+static float IG_ArmWantRailAny(const char *cls, const vec3_t org, void *ctx)
+{
+	bot_state_t *bs = ctx;
+
+	return !strcmp(cls, "weapon_railgun") && !INV(INVENTORY_RAILGUN) && MEM(bs->client)->railwant ? 1.0f : 0;
+}
+
+static float IG_ArmWantRLAny(const char *cls, const vec3_t org, void *ctx)
+{
+	bot_state_t *bs = ctx;
+
+	return !strcmp(cls, "weapon_rocketlauncher") && !INV(INVENTORY_ROCKETLAUNCHER) ? 1.0f : 0;
+}
+
+
+static int IG_ArmDetourChoose(bot_state_t *bs, float (*want)(const char *, const vec3_t, void *), int max)
+{
+	bot_goal_t task;
+	int r;
+
+	if (max < 0) max = (int) (LibVarValue("ig_armdetourmax", "5") * 100);
+
+	igarm_anywhere = 1;
+	if (IG_ArmTaskGoal(bs, &task))
+		r = IG_BotChooseArmItemDetour(bs->gs, bs->origin, bs->tfl, want, bs, task.areanum, task.origin, max);
+	else
+		r = IG_BotChooseArmItemDetour(bs->gs, bs->origin, bs->tfl, want, bs, 0, NULL, max);
+	igarm_anywhere = 0;
+	return r;
 }
 
 /* AIEnter_Respawn (ai_dmnet.c): a death. The next life rolls the railgun again and keeps nothing of this
@@ -310,6 +381,20 @@ int IG_ArmUpWanted(bot_state_t *bs)
 			 * megahealth only close by, ig_armtopdist (600): all of them from 1200 had teams turtling --
 			 * captures 5.0 -> 3.2 / 10 min on q2ctf1, railgun pickups halved */
 			/* the base's rocket launcher before all of them, within ig_armtopdist */
+			if (LibVarValue("ig_armdetour", "1")) {	/* by detour, anywhere (above IG_ArmTaskGoal) */
+				rl = IG_ArmDetourChoose(bs, IG_ArmWantRLAny, -1);
+				if (!rl) rl = IG_ArmDetourChoose(bs, IG_ArmWantAmmo, -1);
+				/* the second weapon, optional (libvar ig_armrailopt, 0 -- off; the 2026-12-01 design): the railgun
+				 * taken when its detour is small -- ig_armrailattack (5) s -- or the task values it: a defender's
+				 * ig_armraildefend (15) s. Benched off (q2ctf1, 24 x 10 min): railgun pickups 9.7 -> 6.9 / 10 min,
+				 * stuck kills 3 -> 14, the trips from mid-map taking the pipes. Waits on the pipe routes. */
+				if (LibVarValue("ig_armrailopt", "0"))
+					railitem = !rl && IG_ArmDetourChoose(bs, IG_ArmWantRailAny,
+						(int) (100 * (bs->ltgtype == LTG_DEFENDKEYAREA ? LibVarValue("ig_armraildefend", "15") : LibVarValue("ig_armrailattack", "5"))));
+				else
+					railitem = !rl && IG_BotChooseArmItem(bs->gs, bs->origin, bs->tfl, IG_ArmWantRail, bs, (int)(LibVarValue("ig_armrailtt", "0") * 100), LibVarValue("ig_armraildist", "1200"));
+				if (!rl && !railitem && !IG_ArmDetourChoose(bs, IG_ArmWantTopup, -1)) return 0;
+			} else {
 			rl = IG_BotChooseArmItem(bs->gs, bs->origin, bs->tfl, IG_ArmWantRL, bs, 0, LibVarValue("ig_armrldist", "800"));
 			/* then spare ammo within ig_armammodist (800: q2ctf1's rockets on the ledge by the lift), then the
 			 * railgun, then the rest */
@@ -318,6 +403,7 @@ int IG_ArmUpWanted(bot_state_t *bs)
 			if (!rl && !railitem &&
 				!IG_BotChooseArmItem(bs->gs, bs->origin, bs->tfl, IG_ArmWantTopup, bs, (int)(LibVarValue("ig_armtoptt", "45") * 100), LibVarValue("ig_armtopdist", "600")))
 				return 0;
+			}
 			MEM(c)->nerrands = 1;
 			ERR(c).kind = railitem ? IGE_RAIL : IGE_TOPUP;
 			ERR(c).got = 0;

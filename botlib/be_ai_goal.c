@@ -1544,9 +1544,14 @@ int BotChooseLTGItem(int goalstate, vec3_t origin, int *inventory, int travelfla
 // BotChooseLTGItem, so a picked-up weapon is not chased while it respawns. maxtt (> 0): only items
 // that near, in travel time (1/100 s); maxdist (> 0): and that near in a straight line.
 //===========================================================================
-int IG_BotChooseArmItem(int goalstate, vec3_t origin, int travelflags, float (*want)(const char *classname, const vec3_t origin, void *ctx), void *ctx, int maxtt, float maxdist)
+/* B2's item choice (game_q3/ai_ig_arm.c): the item that `want` weighs highest for its travel time, pushed as the
+ * goal. With detour pricing (goalarea >= 0; the 2026-12-01 design): the time it adds to the bot's way to its
+ * task's goal -- route to the item + from the item to the goal - the direct route; goalarea 0: no task goal,
+ * the route to the item -- at most maxdetour, weighed as weight / (detour + 1 s). */
+static int IG_ChooseArmItem(int goalstate, vec3_t origin, int travelflags, float (*want)(const char *classname, const vec3_t origin, void *ctx), void *ctx, int maxtt, float maxdist,
+							 int goalarea, const float *goalorigin, int maxdetour)
 {
-	int areanum, t;
+	int areanum, t, t0 = 0;
 	float weight, bestweight, avoidtime;
 	iteminfo_t *iteminfo;
 	levelitem_t *li, *bestitem;
@@ -1564,6 +1569,10 @@ int IG_BotChooseArmItem(int goalstate, vec3_t origin, int travelflags, float (*w
 		return false;
 	bestweight = 0;
 	bestitem = NULL;
+	if (goalarea > 0) {
+		t0 = AAS_AreaTravelTimeToGoalArea(areanum, origin, goalarea, travelflags);
+		if (t0 <= 0) goalarea = 0;	/* no route to the goal: priced by the route to the item */
+	}
 	for (li = levelitems; li; li = li->next)
 	{
 		if (li->flags & (IFL_NOTBOT | IFL_ROAM))
@@ -1587,7 +1596,19 @@ int IG_BotChooseArmItem(int goalstate, vec3_t origin, int travelflags, float (*w
 		avoidtime = BotAvoidGoalTime(goalstate, li->number);
 		if (avoidtime - t * 0.009 > 0)
 			continue;
-		weight /= (float) t * TRAVELTIME_SCALE;
+		if (goalarea >= 0) {
+			int d = t, t2;
+
+			if (goalarea > 0) {
+				t2 = AAS_AreaTravelTimeToGoalArea(li->goalareanum, li->goalorigin, goalarea, travelflags);
+				if (t2 <= 0) continue;
+				d = t + t2 - t0;
+				if (d < 0) d = 0;
+			}
+			if (maxdetour > 0 && d > maxdetour) continue;
+			weight /= (float) (d + 100) * TRAVELTIME_SCALE;
+		}
+		else weight /= (float) t * TRAVELTIME_SCALE;
 		if (weight > bestweight)
 		{
 			bestweight = weight;
@@ -1616,6 +1637,17 @@ int IG_BotChooseArmItem(int goalstate, vec3_t origin, int travelflags, float (*w
 	BotAddToAvoidGoals(gs, bestitem->number, avoidtime);
 	BotPushGoal(goalstate, &goal);
 	return true;
+}
+
+int IG_BotChooseArmItem(int goalstate, vec3_t origin, int travelflags, float (*want)(const char *classname, const vec3_t origin, void *ctx), void *ctx, int maxtt, float maxdist)
+{
+	return IG_ChooseArmItem(goalstate, origin, travelflags, want, ctx, maxtt, maxdist, -1, NULL, 0);
+}
+
+int IG_BotChooseArmItemDetour(int goalstate, vec3_t origin, int travelflags, float (*want)(const char *classname, const vec3_t origin, void *ctx), void *ctx,
+							  int goalarea, const float *goalorigin, int maxdetour)
+{
+	return IG_ChooseArmItem(goalstate, origin, travelflags, want, ctx, 0, 0, goalarea, goalorigin, maxdetour);
 }
 //===========================================================================
 //
