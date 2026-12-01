@@ -2460,7 +2460,7 @@ int AINode_Battle_Retreat(bot_state_t *bs) {
 	//choose the best weapon to fight with
 	BotChooseWeapon(bs);
 	//if the view is fixed for the movement
-	if ((moveresult.flags & (MOVERESULT_MOVEMENTVIEW|MOVERESULT_SWIMVIEW)) && !IG_SwimFire(bs, moveresult.flags)) {	/* IG: a swimmer aims at its enemy (ig_swimfire) */
+	if ((moveresult.flags & (MOVERESULT_MOVEMENTVIEW|MOVERESULT_SWIMVIEW)) && !IG_SwimFire(bs, &moveresult)) {	/* IG: a swimmer aims at its enemy (ig_swimfire) */
 		VectorCopy(moveresult.ideal_viewangles, bs->ideal_viewangles);
 	}
 	else if (!(moveresult.flags & MOVERESULT_MOVEMENTVIEWSET)
@@ -2607,7 +2607,7 @@ int AINode_Battle_NBG(bot_state_t *bs) {
 	//choose the best weapon to fight with
 	BotChooseWeapon(bs);
 	//if the view is fixed for the movement
-	if ((moveresult.flags & (MOVERESULT_MOVEMENTVIEW|MOVERESULT_SWIMVIEW)) && !IG_SwimFire(bs, moveresult.flags)) {	/* IG: a swimmer aims at its enemy (ig_swimfire) */
+	if ((moveresult.flags & (MOVERESULT_MOVEMENTVIEW|MOVERESULT_SWIMVIEW)) && !IG_SwimFire(bs, &moveresult)) {	/* IG: a swimmer aims at its enemy (ig_swimfire) */
 		VectorCopy(moveresult.ideal_viewangles, bs->ideal_viewangles);
 	}
 	else if (!(moveresult.flags & MOVERESULT_MOVEMENTVIEWSET)

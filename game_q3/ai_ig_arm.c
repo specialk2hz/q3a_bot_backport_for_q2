@@ -609,10 +609,19 @@ void IG_ArmAttackDist(bot_state_t *bs, float *dist, float *range)
  * q2ctf1's water pipes, 12 matches: 3% of thinks with an enemy in sight fired there, 24-27% on dry land (Billy saw
  * bots face to face in the pipes not shooting, 2026-12-01). Aim at the enemy instead while it is in sight and the
  * weapon would fire; the game keeps the swim on its way whatever the view (ig_bot.c IG_BotSwimUp). */
-int IG_SwimFire(bot_state_t *bs, int moveflags)
+int IG_SwimFire(bot_state_t *bs, bot_moveresult_t *mr)
 {
-	if (!(moveflags & MOVERESULT_SWIMVIEW) || (moveflags & MOVERESULT_MOVEMENTVIEW)) return 0;
+	aas_entityinfo_t ent;
+	vec3_t d;
+
+	if (!(mr->flags & MOVERESULT_SWIMVIEW) || (mr->flags & MOVERESULT_MOVEMENTVIEW)) return 0;
 	if (!LibVarValue("ig_swimfire", "0") || bs->enemy < 0 || bs->enemy >= MAX_CLIENTS) return 0;
 	if (IG_ArmHoldFire(bs)) return 0;
+	/* only an enemy ahead of the swim (within ig_swimfireangle, 60 deg): turning to one behind, a bot swimming
+	 * into a pipe rose against its lip and stayed there till the stuck kill (q2ctf1's red pipe, 5 of 5 seeds) */
+	BotEntityInfo(bs->enemy, &ent);
+	VectorSubtract(ent.origin, bs->eye, d);
+	if (VectorNormalize(d) <= 0 || VectorLength(mr->movedir) <= 0) return 0;
+	if (DotProduct(d, mr->movedir) / VectorLength(mr->movedir) < cos(DEG2RAD(LibVarValue("ig_swimfireangle", "60")))) return 0;
 	return BotEntityVisible(bs->entitynum, bs->eye, bs->viewangles, 360, bs->enemy) > 0;
 }

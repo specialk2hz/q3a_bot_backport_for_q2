@@ -77,7 +77,7 @@ void IG_BrainStatus(bot_state_t *bs);	/* ig_chasebrain: ai_ig_status.c */	/* a d
 int  IG_ArmUnarmed(bot_state_t *bs);
 int  IG_ArmRun(bot_state_t *bs);
 int  IG_ArmHoldFire(bot_state_t *bs);
-int  IG_SwimFire(bot_state_t *bs, int moveflags);	/* a swimmer aims at its enemy: ai_ig_arm.c */
+int  IG_SwimFire(bot_state_t *bs, bot_moveresult_t *mr);	/* a swimmer aims at its enemy: ai_ig_arm.c */
 void IG_ArmAttackDist(bot_state_t *bs, float *dist, float *range);
 int  IG_WeapKeep(bot_state_t *bs, int pick);
 
