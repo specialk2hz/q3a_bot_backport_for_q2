@@ -7,8 +7,11 @@ of the License, or (at your option) any later version.
 /* game_q3/ai_ig_status.c -- ig_chasebrain (libvar, pushed from the game cvar ig_chasebrain): what a bot's brain
  * is doing, for a spectator chasing it (Billy, 2026-11-30: to see why a bot does what it does while watching).
  *
- * Every think, from BotAI: a short line -- the task, the route's step, the planner's move, the weapon --
- *   "re-arm: Rocket Launcher | lift | stock | unarmed Blaster"
+ * Every think, from BotAI: a short line -- the task > what the bot does instead right now (left out when
+ * nothing), the route's step, the planner's move, the weapon --
+ *   "get flag > top-up: Rockets | hook | sling | armed RL"
+ * The task is the standing one (carry flag, the team goal's type, else roam); the doing is an arm-up, a fight,
+ * chase or retreat, a nearby item, or a roamer's item goal.
  * sent to the game as the bot's own client command `ig_status "<line>"` when it changes, at most every
  * 0.2 s, and every 5 s regardless (src/ig/ig_hud.c keeps it and draws it under the chase line). Off: nothing.
  * The bot's chat path, no change to the game/brain interface. */
@@ -45,12 +48,32 @@ static void IGS_TopGoal(bot_state_t *bs, char *out, int size)
 	if (trap_BotGetTopGoal(bs->gs, &g)) trap_BotGoalName(g.number, out, size);
 }
 
-static void IGS_Task(bot_state_t *bs, char *out, int size)
+/* the standing task: the team's long-term goal, kept while the bot does something else */
+static const char *IGS_Task(bot_state_t *bs)
+{
+	if (BotCTFCarryingFlag(bs)) return "carry flag";
+	switch (bs->ltgtype) {
+	case LTG_TEAMHELP: return "help mate";
+	case LTG_TEAMACCOMPANY: return "escort";
+	case LTG_DEFENDKEYAREA: return "defend";
+	case LTG_GETFLAG: return "get flag";
+	case LTG_RUSHBASE: return "rush base";
+	case LTG_RETURNFLAG: return "return flag";
+	case LTG_CAMP: case LTG_CAMPORDER: return "camp";
+	case LTG_PATROL: return "patrol";
+	case LTG_KILL: return "hunt";
+	case LTG_ATTACKENEMYBASE: return "attack base";
+	}
+	return "roam";
+}
+
+/* what the bot does instead of the task right now, or "": an arm-up, a fight, a nearby item, a roamer's item */
+static void IGS_Doing(bot_state_t *bs, char *out, int size)
 {
 	char item[48];
 
+	*out = 0;
 	if (IG_ArmStatus(bs, out, size)) return;
-	if (BotCTFCarryingFlag(bs)) { Q_strncpyz(out, "carry flag", size); return; }
 	if (bs->ainode == AINode_Battle_Fight) { Q_strncpyz(out, "fight", size); return; }
 	if (bs->ainode == AINode_Battle_Chase) { Q_strncpyz(out, "chase", size); return; }
 	if (bs->ainode == AINode_Battle_Retreat) { Q_strncpyz(out, "retreat", size); return; }
@@ -59,27 +82,17 @@ static void IGS_Task(bot_state_t *bs, char *out, int size)
 		Com_sprintf(out, size, "%s: %s", bs->ainode == AINode_Battle_NBG ? "fight, item" : "nearby", item);
 		return;
 	}
-	switch (bs->ltgtype) {
-	case LTG_TEAMHELP: Q_strncpyz(out, "help mate", size); return;
-	case LTG_TEAMACCOMPANY: Q_strncpyz(out, "escort", size); return;
-	case LTG_DEFENDKEYAREA: Q_strncpyz(out, "defend", size); return;
-	case LTG_GETFLAG: Q_strncpyz(out, "get flag", size); return;
-	case LTG_RUSHBASE: Q_strncpyz(out, "rush base", size); return;
-	case LTG_RETURNFLAG: Q_strncpyz(out, "return flag", size); return;
-	case LTG_CAMP: case LTG_CAMPORDER: Q_strncpyz(out, "camp", size); return;
-	case LTG_PATROL: Q_strncpyz(out, "patrol", size); return;
-	case LTG_KILL: Q_strncpyz(out, "hunt", size); return;
-	case LTG_ATTACKENEMYBASE: Q_strncpyz(out, "attack base", size); return;
+	if (!BotCTFCarryingFlag(bs) && !bs->ltgtype) {
+		IGS_TopGoal(bs, item, sizeof(item));
+		if (item[0]) Com_sprintf(out, size, "item: %s", item);
 	}
-	IGS_TopGoal(bs, item, sizeof(item));
-	Com_sprintf(out, size, item[0] ? "item: %s" : "roam", item);
 }
 
 void IG_BrainStatus(bot_state_t *bs)
 {
 	static char last[MAX_CLIENTS][128];
 	static float sent[MAX_CLIENTS];
-	char task[64], line[128], cmd[160];
+	char doing[64], line[128], cmd[160];
 	const char *plan, *step;
 	int c = bs->client;
 	float now = FloatTime();
@@ -87,10 +100,11 @@ void IG_BrainStatus(bot_state_t *bs)
 	if (c < 0 || c >= MAX_CLIENTS || !LibVarValue("ig_chasebrain", "0")) return;
 	if (BotIsDead(bs)) Q_strncpyz(line, "dead", sizeof(line));
 	else {
-		IGS_Task(bs, task, sizeof(task));
+		IGS_Doing(bs, doing, sizeof(doing));
 		plan = IG_PlanStatus(c);
 		step = IGS_Travel(IG_LastTravel(c));
-		Com_sprintf(line, sizeof(line), "%s | %s | %s | %s %s", task, step[0] ? step : "-", plan ? plan : "stock",
+		Com_sprintf(line, sizeof(line), "%s%s%s | %s | %s | %s %s", IGS_Task(bs), doing[0] ? " > " : "", doing,
+					step[0] ? step : "-", plan ? plan : "stock",
 					IG_ArmArmed(bs) ? "armed" : "unarmed", IGS_Weapon(bs->cur_ps.weapon));
 	}
 	if (now < sent[c]) sent[c] = -10;	/* the brain's clock restarts at each map: a stale stamp would mute the bot */
