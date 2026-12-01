@@ -8,8 +8,9 @@ of the License, or (at your option) any later version.
  * when armed. Libvar ig_arm (game cvar ig_botarm), off = the stock Q3 brain.
  *
  * - Armed: a power weapon with ammo to fight (Billy, 2026-11-30) -- the rocket launcher (5 rockets),
- *   railgun (5 slugs), chaingun (50 bullets), hyperblaster (50 cells), and the BFG (50 cells); the
- *   super shotgun, shotgun, machinegun, grenade launcher and blaster are lower tier. Weapons stay in
+ *   railgun (5 slugs), chaingun (50 bullets), hyperblaster (50 cells); the BFG (Billy, 2026-12-01: not a
+ *   power weapon; it kept q2ctf1's bots in the water), super shotgun, shotgun, machinegun, grenade launcher
+ *   and blaster are lower tier. Weapons stay in
  *   CTF, so every spawn can take its base's rocket launcher. Fit: health + armour of ig_armfit (80).
  * - Arming up: a bot that is not armed, or not fit, drops its long-term goal (a team task included:
  *   attacking, escorting, returning) for the nearest strong weapon, its ammo, armour or health, then
@@ -72,12 +73,11 @@ int IG_ArmOn(void)
 int IG_ArmArmed(bot_state_t *bs)
 {
 	/* the power weapons (Billy, 2026-11-30: the rocket launcher, railgun, chaingun and hyperblaster;
-	 * everything else is lower tier -- the super shotgun no longer arms a bot); and the BFG */
+	 * everything else is lower tier -- the super shotgun no longer arms a bot; the BFG neither, 2026-12-01) */
 	return (INV(INVENTORY_ROCKETLAUNCHER) > 0 && INV(INVENTORY_ROCKETS) >= 5) ||
 		   (INV(INVENTORY_RAILGUN) > 0 && INV(INVENTORY_SLUGS) >= 5) ||
 		   (INV(INVENTORY_CHAINGUN) > 0 && INV(INVENTORY_BULLETS) >= 50) ||
-		   (INV(INVENTORY_HYPERBLASTER) > 0 && INV(INVENTORY_CELLS) >= 50) ||
-		   (INV(INVENTORY_BFG10K) > 0 && INV(INVENTORY_CELLS) >= 50);
+		   (INV(INVENTORY_HYPERBLASTER) > 0 && INV(INVENTORY_CELLS) >= 50);
 }
 
 static int IG_ArmFit(bot_state_t *bs)
@@ -91,24 +91,25 @@ static float IG_ArmWant(const char *cls, const vec3_t org, void *ctx)
 {
 	bot_state_t *bs = ctx;
 	int armed = IG_ArmArmed(bs), hurt = INV(INVENTORY_HEALTH) < 80, bare = INV(INVENTORY_ARMOR) < 50;
-	float body = armed ? 1 : 0.5f;	/* unarmed: guns first */
+	float body = armed ? 1 : 0.5f;	/* unarmed: guns first -- but body and combat armour come before the
+									 * hyperblaster and its cells (Billy, 2026-12-01: bots in q2ctf1's water took
+									 * those and swam past the body armour) */
 
 	if (bs->ltgtype == LTG_DEFENDKEYAREA && !IG_ArmOwnHalf(bs, org)) return 0;	/* a defender: its own half's */
 
 	if (!strcmp(cls, "weapon_rocketlauncher")) return INV(INVENTORY_ROCKETLAUNCHER) ? 0 : 1.0f;
 	if (!strcmp(cls, "weapon_railgun")) return INV(INVENTORY_RAILGUN) ? 0 : 1.0f;
-	if (!strcmp(cls, "weapon_bfg")) return INV(INVENTORY_BFG10K) ? 0 : 1.0f;
 	if (!strcmp(cls, "weapon_hyperblaster")) return INV(INVENTORY_HYPERBLASTER) ? 0 : 0.9f;
 	if (!strcmp(cls, "weapon_chaingun")) return INV(INVENTORY_CHAINGUN) ? 0 : 0.9f;
 	if (!strcmp(cls, "weapon_supershotgun")) return INV(INVENTORY_SUPERSHOTGUN) ? 0 : 0.2f;	/* lower tier: only when nothing better is near */
 	if (!strcmp(cls, "ammo_rockets")) return INV(INVENTORY_ROCKETLAUNCHER) && INV(INVENTORY_ROCKETS) < 20 ? 0.7f : 0;
 	if (!strcmp(cls, "ammo_slugs")) return INV(INVENTORY_RAILGUN) && INV(INVENTORY_SLUGS) < 10 ? 0.7f : 0;
-	if (!strcmp(cls, "ammo_cells")) return (INV(INVENTORY_HYPERBLASTER) || INV(INVENTORY_BFG10K)) && INV(INVENTORY_CELLS) < 100 ? 0.7f : 0;
+	if (!strcmp(cls, "ammo_cells")) return INV(INVENTORY_HYPERBLASTER) && INV(INVENTORY_CELLS) < 100 ? 0.7f : 0;
 	if (!strcmp(cls, "ammo_bullets")) return INV(INVENTORY_CHAINGUN) && INV(INVENTORY_BULLETS) < 100 ? 0.6f : 0;
 	if (!strcmp(cls, "ammo_shells")) return 0;
 	if (bare) {
-		if (!strcmp(cls, "item_armor_body")) return 1.0f * body;
-		if (!strcmp(cls, "item_armor_combat")) return 0.8f * body;
+		if (!strcmp(cls, "item_armor_body")) return 1.0f;
+		if (!strcmp(cls, "item_armor_combat")) return 0.95f;
 		if (!strcmp(cls, "item_power_shield")) return 0.6f * body;
 		if (!strcmp(cls, "item_armor_jacket")) return 0.5f * body;
 		if (!strcmp(cls, "item_armor_shard")) return 0.1f * body;
@@ -202,7 +203,7 @@ static float IG_ArmWantTopup(const char *cls, const vec3_t org, void *ctx)
 	if (!strcmp(cls, "ammo_rockets")) return INV(INVENTORY_ROCKETLAUNCHER) && INV(INVENTORY_ROCKETS) < 15 ? 0.9f : 0;
 	if (!strcmp(cls, "ammo_slugs")) return INV(INVENTORY_RAILGUN) && INV(INVENTORY_SLUGS) < 20 ? 0.9f : 0;
 	if (LibVarValue("ig_armdrill", "0")) return 0;	/* the re-arm drill: its four items only (Billy, 2026-11-30) */
-	if (!strcmp(cls, "ammo_cells")) return (INV(INVENTORY_HYPERBLASTER) || INV(INVENTORY_BFG10K)) && INV(INVENTORY_CELLS) < 75 ? 0.8f : 0;
+	if (!strcmp(cls, "ammo_cells")) return INV(INVENTORY_HYPERBLASTER) && INV(INVENTORY_CELLS) < 75 ? 0.8f : 0;
 	if (!strcmp(cls, "ammo_bullets")) return INV(INVENTORY_CHAINGUN) && INV(INVENTORY_BULLETS) < 100 ? 0.7f : 0;
 
 	if (!strcmp(cls, "item_power_shield")) return INV(INVENTORY_POWERSHIELD) ? 0 : 0.9f;
