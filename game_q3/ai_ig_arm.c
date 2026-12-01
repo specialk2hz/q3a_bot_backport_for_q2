@@ -268,6 +268,60 @@ static float IG_ArmWantRLAny(const char *cls, const vec3_t org, void *ctx)
 }
 
 
+/* Claims between mates (libvar ig_armclaim, pushed with ig_botarm; the 2026-12-01 design): an arm item a teammate is
+ * already on its way to -- its errand's item -- is left to it, unless this bot would get there ig_armclaimlead (1) s
+ * sooner. 16% of arm-item picks raced a mate for the same item (q2ctf1, 6 x 10 min), mostly the same rockets box:
+ * one of the two came away empty and had to look again. The memory is each bot's own; a mate's claim is read from
+ * its errand, as a player sees where a teammate is heading. */
+static int IG_ArmClaimed(bot_state_t *bs, const vec3_t org)
+{
+	int i, area, mine, theirs;
+	igm_errand_t *e;
+	aas_entityinfo_t ent;
+
+	if (!LibVarValue("ig_armclaim", "0")) return 0;
+	area = BotPointAreaNum((float *) org);
+	if (area <= 0) return 0;
+	mine = -1;
+	for (i = 0; i < MAX_CLIENTS; i++) {
+		if (i == bs->client || !BotSameTeam(bs, i)) continue;
+		e = IG_MemErrand(i);
+		if (!e || !e->goal.number || Distance(e->goal.origin, org) > 16) continue;
+		BotEntityInfo(i, &ent);
+		if (!ent.valid || EntityIsDead(&ent)) continue;
+		if (mine < 0) mine = trap_AAS_AreaTravelTimeToGoalArea(bs->areanum, bs->origin, area, bs->tfl);
+		theirs = trap_AAS_AreaTravelTimeToGoalArea(BotPointAreaNum(ent.origin), ent.origin, area, bs->tfl);
+		if (theirs <= 0) continue;
+		if (mine <= 0 || mine + LibVarValue("ig_armclaimlead", "1") * 100 > theirs) return 1;
+	}
+	return 0;
+}
+
+static float (*igarm_inner)(const char *, const vec3_t, void *);
+static int igarm_claimhit;	/* the last choice passed over an item a mate had claimed */
+static float IG_ArmWantUnclaimed(const char *cls, const vec3_t org, void *ctx)
+{
+	float w = igarm_inner(cls, org, ctx);
+
+	if (w > 0 && IG_ArmClaimed(ctx, org)) {
+		igarm_claimhit = 1;
+		return 0;
+	}
+	return w;
+}
+
+static int IG_ArmChooseC(int gs, vec3_t origin, int tfl, float (*want)(const char *, const vec3_t, void *), void *ctx, int maxtt, float maxdist)
+{
+	igarm_inner = want;
+	return IG_BotChooseArmItem(gs, origin, tfl, IG_ArmWantUnclaimed, ctx, maxtt, maxdist);
+}
+
+static int IG_ArmChooseDC(int gs, vec3_t origin, int tfl, float (*want)(const char *, const vec3_t, void *), void *ctx, int goalarea, const float *goalorigin, int max)
+{
+	igarm_inner = want;
+	return IG_BotChooseArmItemDetour(gs, origin, tfl, IG_ArmWantUnclaimed, ctx, goalarea, goalorigin, max);
+}
+
 static int IG_ArmDetourChoose(bot_state_t *bs, float (*want)(const char *, const vec3_t, void *), int max)
 {
 	bot_goal_t task;
@@ -277,9 +331,9 @@ static int IG_ArmDetourChoose(bot_state_t *bs, float (*want)(const char *, const
 
 	igarm_anywhere = 1;
 	if (IG_ArmTaskGoal(bs, &task))
-		r = IG_BotChooseArmItemDetour(bs->gs, bs->origin, bs->tfl, want, bs, task.areanum, task.origin, max);
+		r = IG_ArmChooseDC(bs->gs, bs->origin, bs->tfl, want, bs, task.areanum, task.origin, max);
 	else
-		r = IG_BotChooseArmItemDetour(bs->gs, bs->origin, bs->tfl, want, bs, 0, NULL, max);
+		r = IG_ArmChooseDC(bs->gs, bs->origin, bs->tfl, want, bs, 0, NULL, max);
 	igarm_anywhere = 0;
 	return r;
 }
@@ -392,16 +446,16 @@ int IG_ArmUpWanted(bot_state_t *bs)
 					railitem = !rl && IG_ArmDetourChoose(bs, IG_ArmWantRailAny,
 						(int) (100 * (bs->ltgtype == LTG_DEFENDKEYAREA ? LibVarValue("ig_armraildefend", "15") : LibVarValue("ig_armrailattack", "5"))));
 				else
-					railitem = !rl && IG_BotChooseArmItem(bs->gs, bs->origin, bs->tfl, IG_ArmWantRail, bs, (int)(LibVarValue("ig_armrailtt", "0") * 100), LibVarValue("ig_armraildist", "1200"));
+					railitem = !rl && IG_ArmChooseC(bs->gs, bs->origin, bs->tfl, IG_ArmWantRail, bs, (int)(LibVarValue("ig_armrailtt", "0") * 100), LibVarValue("ig_armraildist", "1200"));
 				if (!rl && !railitem && !IG_ArmDetourChoose(bs, IG_ArmWantTopup, -1)) return 0;
 			} else {
-			rl = IG_BotChooseArmItem(bs->gs, bs->origin, bs->tfl, IG_ArmWantRL, bs, 0, LibVarValue("ig_armrldist", "800"));
+			rl = IG_ArmChooseC(bs->gs, bs->origin, bs->tfl, IG_ArmWantRL, bs, 0, LibVarValue("ig_armrldist", "800"));
 			/* then spare ammo within ig_armammodist (800: q2ctf1's rockets on the ledge by the lift), then the
 			 * railgun, then the rest */
-			if (!rl) rl = IG_BotChooseArmItem(bs->gs, bs->origin, bs->tfl, IG_ArmWantAmmo, bs, 0, LibVarValue("ig_armammodist", "800"));
-			railitem = !rl && IG_BotChooseArmItem(bs->gs, bs->origin, bs->tfl, IG_ArmWantRail, bs, (int)(LibVarValue("ig_armrailtt", "0") * 100), LibVarValue("ig_armraildist", "1200"));
+			if (!rl) rl = IG_ArmChooseC(bs->gs, bs->origin, bs->tfl, IG_ArmWantAmmo, bs, 0, LibVarValue("ig_armammodist", "800"));
+			railitem = !rl && IG_ArmChooseC(bs->gs, bs->origin, bs->tfl, IG_ArmWantRail, bs, (int)(LibVarValue("ig_armrailtt", "0") * 100), LibVarValue("ig_armraildist", "1200"));
 			if (!rl && !railitem &&
-				!IG_BotChooseArmItem(bs->gs, bs->origin, bs->tfl, IG_ArmWantTopup, bs, (int)(LibVarValue("ig_armtoptt", "45") * 100), LibVarValue("ig_armtopdist", "600")))
+				!IG_ArmChooseC(bs->gs, bs->origin, bs->tfl, IG_ArmWantTopup, bs, (int)(LibVarValue("ig_armtoptt", "45") * 100), LibVarValue("ig_armtopdist", "600")))
 				return 0;
 			}
 			MEM(c)->nerrands = 1;
@@ -480,10 +534,18 @@ int IG_ArmUpGoal(bot_state_t *bs, int tfl, bot_goal_t *goal)
 	if (ERR(c).fresh || !ERR(c).goal.number || trap_BotTouchingGoal(bs->origin, &ERR(c).goal) || ERR(c).deadline < now) {
 		ERR(c).fresh = 0;
 		trap_BotEmptyGoalStack(bs->gs);
-		/* at its base, the rocket launcher there first (weapons stay: every spawn's) */
-		if (IG_BotChooseArmItem(bs->gs, bs->origin, tfl, IG_ArmWantRL, bs, 0, LibVarValue("ig_armrldist", "800")) ||
-			IG_BotChooseArmItem(bs->gs, bs->origin, tfl, IG_ArmWant, bs, 0, 0)) {
-			ERR(c).deadline = now + 10;
+		/* at its base, the rocket launcher there first (weapons stay: every spawn's); a mate already on its way
+		 * to it (claims, ig_armclaim): the railgun instead, the rockets after (libvar ig_armclaimrail, 1; Billy,
+		 * 2026-12-01: the team's two power weapons split -- bots passed over for the launcher took the chaingun
+		 * or armour, almost never the railgun) */
+		int railpick = 0;
+
+		igarm_claimhit = 0;
+		if (IG_ArmChooseC(bs->gs, bs->origin, tfl, IG_ArmWantRL, bs, 0, LibVarValue("ig_armrldist", "800")) ||
+			(igarm_claimhit && LibVarValue("ig_armclaimrail", "1") &&
+			 (railpick = IG_ArmChooseC(bs->gs, bs->origin, tfl, IG_ArmWantRail, bs, 0, LibVarValue("ig_armraildist", "1200")))) ||
+			IG_ArmChooseC(bs->gs, bs->origin, tfl, IG_ArmWant, bs, 0, 0)) {
+			ERR(c).deadline = now + (railpick ? 25 : 10);	/* (the railgun's trip down the lift, as IGE_RAIL's) */
 			trap_BotGetTopGoal(bs->gs, &ERR(c).goal);
 			IG_ArmGoalLog(bs, "rearm");
 			*goal = ERR(c).goal;
