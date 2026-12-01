@@ -209,6 +209,21 @@ static void IG_ShaftHooks(void)
 			n++;
 		}
 	}
+	/* a hook from under the plat where one from the open part lands on the same floor: dropped. Its start
+	 * is across the plat, and the plat rises under a bot walking over it: the ride, the walk back to its
+	 * start, the plat again (Billy on 27914, 2026-12-01: the whole blue team stuck by the railgun, 3-4
+	 * bots at the blue plat for 80 s). ig_shaftunderplat 1 keeps them. */
+	srcof = 0;
+	if (!LibVarValue("ig_shaftunderplat", "0"))
+		for (i = 0; i < n; i++) {
+			if (opens[i]) continue;
+			for (j = 0; j < n; j++)
+				if (opens[j] && models[j] == models[i] && pairs[j][1] == pairs[i][1]) break;
+			if (j < n) {
+				if (dbg) botimport.Print(PRT_MESSAGE, "igshafthook area %d -> %d under the plat: dropped, the open part's lands there\n", pairs[i][0], pairs[i][1]);
+				pairs[i][0] = -1; srcof++;
+			}
+		}
 	/* per landing area: its block moved to the end with the new routes after it */
 	for (i = 0; i < n; i++) {
 		int from = pairs[i][0], m = 0, newsize;
@@ -238,8 +253,22 @@ static void IG_ShaftHooks(void)
 		aasworld.reachability = nr;
 		aasworld.reachabilitysize = newsize;
 	}
-	srcof = n;
-	if (n) { IG_BlockedResize(); botimport.Print(PRT_MESSAGE, "%d lift shaft hook routes added\n", srcof); }
+	srcof = n - srcof;
+	if (srcof) { IG_BlockedResize(); botimport.Print(PRT_MESSAGE, "%d lift shaft hook routes added\n", srcof); }
+}
+
+/* One of the shaft hook routes above: never taken out for the map (be_ig_hook.c IG_TakeOut). A pull up a
+ * shaft lands beside its landing area as often as in it (q2ctf1's blue: 1054, or 815 on the plat's top next to
+ * it), so two such landings took the route out in nearly every match, and from then on the ride was the only
+ * way up: bots queued at the plat (Billy on 27914, 2026-12-01: the whole blue team stuck by the railgun). A
+ * shaft hook is checked each time anyway (IG_ShaftHookBlocked). ig_shaftkeep 0: taken out like any hook. */
+int IG_IsShaftHook(int reachnum)
+{
+	int i;
+
+	if (!LibVarValue("ig_shaftkeep", "1")) return 0;
+	for (i = 0; i < igsh_num; i++) if (igsh_reach[i] == reachnum) return 1;
+	return 0;
 }
 
 /* A hook route up a shaft whose plat is not down, or the line to its anchor blocked: the ride instead
@@ -261,11 +290,17 @@ int IG_ShaftHookBlocked(int reachnum, const vec3_t origin, int client)
 	 * it -- the plate comes down on it, bounces, and the bot is pinned (stuck kills 3 -> 26 a bench) */
 	if (ride && !igsh_open[i] && AAS_OriginOfMoverWithModelNum(igsh_model[i], porg)) {
 		AAS_BSPModelMinsMaxsOrigin(igsh_model[i], angles, pmins, pmaxs, NULL);
-		if (porg[2] + pmaxs[2] >= aasworld.reachability[ride].start[2]) return ride;
+		if (porg[2] + pmaxs[2] >= aasworld.reachability[ride].start[2]) {
+			if (LibVarValue("ig_liftdebug", "0") >= 2) botimport.Print(PRT_MESSAGE, "igshaftride %d reach %d plat up\n", client, reachnum);
+			return ride;
+		}
 	}
 	VectorCopy(origin, eye); eye[2] += 16;
 	tr = AAS_Trace(eye, NULL, NULL, r->end, client, CONTENTS_SOLID);
 	if (Distance(tr.endpos, r->end) < 16) return 0;
+	if (LibVarValue("ig_liftdebug", "0") >= 2)
+		botimport.Print(PRT_MESSAGE, "igshaftride %d reach %d line at %.0f %.0f %.0f ent %d open %d from %.0f %.0f %.0f\n", client, reachnum,
+			tr.endpos[0], tr.endpos[1], tr.endpos[2], tr.ent, igsh_open[i], origin[0], origin[1], origin[2]);
 	return ride;
 }
 

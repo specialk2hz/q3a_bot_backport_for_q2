@@ -447,6 +447,7 @@ static void IG_TakeOut(int reachnum, const char *why)
 
 	if (!ig_blocked || reachnum <= 0 || reachnum >= ig_blockedsize) return;
 	if (IG_DrillAny()) return;   /* IG-37: a drill measures every try; nothing is taken out */
+	if (IG_IsShaftHook(reachnum)) return;   /* IG-54: lift shaft hooks stay (be_ig_jump.c) */
 	if (++ig_blocked[reachnum] < IG_BLOCKED_MAX) return;
 	r = &aasworld.reachability[reachnum];
 	if ((r->traveltype & TRAVELTYPE_MASK) != TRAVEL_GRAPPLEHOOK) return;
