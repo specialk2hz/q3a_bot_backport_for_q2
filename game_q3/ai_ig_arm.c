@@ -603,3 +603,16 @@ void IG_ArmAttackDist(bot_state_t *bs, float *dist, float *range)
 		*range = 30;
 	}
 }
+
+/* libvar ig_swimfire (game ig_botswimfire, with ig_botnav): in a retreat or an item grab mid-fight, stock locks a
+ * swimming bot's view to its swim direction (MOVERESULT_SWIMVIEW), so it never aims and all but never fires --
+ * q2ctf1's water pipes, 12 matches: 3% of thinks with an enemy in sight fired there, 24-27% on dry land (Billy saw
+ * bots face to face in the pipes not shooting, 2026-12-01). Aim at the enemy instead while it is in sight and the
+ * weapon would fire; the game keeps the swim on its way whatever the view (ig_bot.c IG_BotSwimUp). */
+int IG_SwimFire(bot_state_t *bs, int moveflags)
+{
+	if (!(moveflags & MOVERESULT_SWIMVIEW) || (moveflags & MOVERESULT_MOVEMENTVIEW)) return 0;
+	if (!LibVarValue("ig_swimfire", "0") || bs->enemy < 0 || bs->enemy >= MAX_CLIENTS) return 0;
+	if (IG_ArmHoldFire(bs)) return 0;
+	return BotEntityVisible(bs->entitynum, bs->eye, bs->viewangles, 360, bs->enemy) > 0;
+}

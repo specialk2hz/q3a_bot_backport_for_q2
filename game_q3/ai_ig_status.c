@@ -114,3 +114,44 @@ void IG_BrainStatus(bot_state_t *bs)
 	Com_sprintf(cmd, sizeof(cmd), "ig_status \"%s\"", line);
 	trap_EA_Command(c, cmd);
 }
+
+/* libvar ig_firelog 1: does a bot with an enemy in sight shoot? Counted per think while the bot has a visible
+ * enemy player within 800 units, split by whether the bot's eye is under water and by its AI node; printed every
+ * 60 s, cumulative for the map: `igfire <t> <water|dry> <node> thinks <n> fired <n> ahead <n> hold <n>` (ahead:
+ * the enemy within 50 degrees of the view, the cone BotCheckAttack fires in; hold: B2's blaster hold). */
+void IG_FireLog(bot_state_t *bs)
+{
+	static const char *nodes[5] = {"fight", "retreat", "fight-item", "chase", "other"};
+	static int cnt[2][5][4], last[MAX_CLIENTS];
+	static float printed;
+	aas_entityinfo_t ent;
+	vec3_t d, ang;
+	int c = bs->client, w, n, fired, i, j;
+	float now = FloatTime();
+
+	if (c < 0 || c >= MAX_CLIENTS || !LibVarValue("ig_firelog", "0")) return;
+	if (now < printed) { memset(cnt, 0, sizeof(cnt)); printed = 0; }
+	fired = (bs->flags & BFL_ATTACKED) != last[c];
+	last[c] = bs->flags & BFL_ATTACKED;
+	if (!BotIsDead(bs) && bs->enemy >= 0 && bs->enemy < MAX_CLIENTS) {
+		BotEntityInfo(bs->enemy, &ent);
+		VectorSubtract(ent.origin, bs->origin, d);
+		if (ent.valid && VectorLength(d) < 800 && BotEntityVisible(bs->entitynum, bs->eye, bs->viewangles, 360, bs->enemy) > 0) {
+			w = (trap_AAS_PointContents(bs->eye) & (CONTENTS_WATER | CONTENTS_SLIME)) != 0;
+			n = bs->ainode == AINode_Battle_Fight ? 0 : bs->ainode == AINode_Battle_Retreat ? 1 :
+				bs->ainode == AINode_Battle_NBG ? 2 : bs->ainode == AINode_Battle_Chase ? 3 : 4;
+			vectoangles(d, ang);
+			cnt[w][n][0]++;
+			cnt[w][n][1] += fired;
+			cnt[w][n][2] += InFieldOfVision(bs->viewangles, 50, ang) != 0;
+			cnt[w][n][3] += IG_ArmHoldFire(bs) != 0;
+		}
+	}
+	if (now - printed < 60) return;
+	printed = now;
+	for (i = 0; i < 2; i++)
+		for (j = 0; j < 5; j++)
+			if (cnt[i][j][0])
+				BotAI_Print(PRT_MESSAGE, "igfire %.0f %s %s thinks %d fired %d ahead %d hold %d\n", now, i ? "water" : "dry",
+							nodes[j], cnt[i][j][0], cnt[i][j][1], cnt[i][j][2], cnt[i][j][3]);
+}
