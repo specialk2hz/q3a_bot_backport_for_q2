@@ -2135,7 +2135,8 @@ int IG_Plan(bot_state_t *bs, bot_goal_t *goal, bot_moveresult_t *mr)
 /* ig_chasebrain: the planner's move this think ("sling", "hop", ...), or NULL when the stock movement had it */
 const char *IG_PlanStatus(int c)
 {
-	if (c < 0 || c >= MAX_CLIENTS || FloatTime() - igp_state[c].picktime > 0.25f) return NULL;
+	if (c < 0 || c >= MAX_CLIENTS || FloatTime() - igp_state[c].picktime > 0.25f ||
+		FloatTime() < igp_state[c].picktime) return NULL;	/* the clock restarts each map */
 	return igp_state[c].kind >= 0 && igp_state[c].kind < (int) (sizeof(po_names) / sizeof(po_names[0])) ? po_names[igp_state[c].kind] : NULL;
 }
 

@@ -93,6 +93,7 @@ void IG_BrainStatus(bot_state_t *bs)
 		Com_sprintf(line, sizeof(line), "%s | %s | %s | %s %s", task, step[0] ? step : "-", plan ? plan : "stock",
 					IG_ArmArmed(bs) ? "armed" : "unarmed", IGS_Weapon(bs->cur_ps.weapon));
 	}
+	if (now < sent[c]) sent[c] = -10;	/* the brain's clock restarts at each map: a stale stamp would mute the bot */
 	if (!strcmp(line, last[c]) ? now - sent[c] < 5 : now - sent[c] < 0.2f) return;
 	Q_strncpyz(last[c], line, sizeof(last[c]));
 	sent[c] = now;
