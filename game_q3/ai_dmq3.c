@@ -2904,6 +2904,7 @@ int BotFindEnemy(bot_state_t *bs, int curenemy) {
 	//remember the current health value
 	bs->lasthealth = bs->inventory[INVENTORY_HEALTH];
 	if (IG_Peace()) return false; /* IG: no enemies at all (IG-27) */
+	if (IG_CarrierDash(bs)) return false;	/* IG: B3, a carrier on its capture dash ignores enemies (ig_dash) */
 	//
 	if (curenemy >= 0) {
 		BotEntityInfo(curenemy, &curenemyinfo);

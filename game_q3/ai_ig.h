@@ -78,6 +78,7 @@ int  IG_ArmUnarmed(bot_state_t *bs);
 int  IG_ArmRun(bot_state_t *bs);
 int  IG_ArmHoldFire(bot_state_t *bs);
 int  IG_SwimFire(bot_state_t *bs, bot_moveresult_t *mr);	/* a swimmer aims at its enemy: ai_ig_arm.c */
+int  IG_CarrierDash(bot_state_t *bs);	/* B3: the capture dash: ai_ig_carrier.c */
 void IG_ArmAttackDist(bot_state_t *bs, float *dist, float *range);
 int  IG_WeapKeep(bot_state_t *bs, int pick);
 

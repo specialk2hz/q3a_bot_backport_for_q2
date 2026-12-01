@@ -185,6 +185,8 @@ void IG_CarryLog(bot_state_t *bs)
 	aas_entityinfo_t ei;
 	vec3_t eo;
 	float nd;
+	bot_goal_t *own;
+	int home;
 
 	if (!LibVarValue("ig_carrylog", "0") || BotIsDead(bs) || !BotCTFCarryingFlag(bs)) return;
 	n = bs->ainode == AINode_Battle_Fight ? "fight" : bs->ainode == AINode_Battle_Retreat ? "retreat" :
@@ -192,8 +194,11 @@ void IG_CarryLog(bot_state_t *bs)
 		bs->ainode == AINode_Seek_LTG ? "seek" : bs->ainode == AINode_Seek_NBG ? "nearby" : "other";
 	VectorClear(eo);
 	if (bs->enemy >= 0) { BotEntityInfo(bs->enemy, &ei); VectorCopy(ei.origin, eo); }
-	BotAI_Print(PRT_MESSAGE, "igcarry %d %.1f %.0f %.0f %.0f area %d node %s water %d enemy %d pitch %.0f at %.0f %.0f %.0f near %d %.0f\n",
+	own = BotTeam(bs) == TEAM_RED ? &ctf_redflag : &ctf_blueflag;
+	home = own->areanum ? trap_AAS_AreaTravelTimeToGoalArea(bs->areanum, bs->origin, own->areanum, TFL_DEFAULT) : -1;
+	BotAI_Print(PRT_MESSAGE, "igcarry %d %.1f %.0f %.0f %.0f area %d node %s water %d enemy %d pitch %.0f at %.0f %.0f %.0f near %d %.0f home %d ownflag %d\n",
 				bs->client, FloatTime(), bs->origin[0], bs->origin[1], bs->origin[2], bs->areanum, n,
 				(trap_AAS_PointContents(bs->eye) & CONTENTS_WATER) != 0, bs->enemy, bs->viewangles[PITCH],
-				eo[0], eo[1], eo[2], IG_CarryNearest(bs, &nd), nd);
+				eo[0], eo[1], eo[2], IG_CarryNearest(bs, &nd), nd, home,
+				BotTeam(bs) == TEAM_RED ? bs->redflagstatus : bs->blueflagstatus);
 }

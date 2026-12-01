@@ -1877,7 +1877,7 @@ int AINode_Seek_LTG(bot_state_t *bs)
 		return true;
 	}
 	//check for nearby goals periodicly
-	if (bs->check_time < FloatTime()) {
+	if (bs->check_time < FloatTime() && !IG_CarrierDash(bs)) {	/* IG: B3, no item detours on a capture dash (ig_dash) */
 		bs->check_time = FloatTime() + 0.5;
 		//check if the bot wants to camp
 		BotWantsToCamp(bs);
@@ -2240,7 +2240,7 @@ int AINode_Battle_Chase(bot_state_t *bs)
 		return false;
 	}
 	//check for nearby goals periodicly
-	if (bs->check_time < FloatTime()) {
+	if (bs->check_time < FloatTime() && !IG_CarrierDash(bs)) {	/* IG: B3, no item detours on a capture dash (ig_dash) */
 		bs->check_time = FloatTime() + 1;
 		range = 150;
 		//
@@ -2341,6 +2341,10 @@ int AINode_Battle_Retreat(bot_state_t *bs) {
 		AIEnter_Seek_LTG(bs, "battle retreat: no enemy");
 		return false;
 	}
+	if (IG_CarrierDash(bs)) {	/* IG: B3, the capture dash: no retreat, straight home (ig_dash) */
+		AIEnter_Seek_LTG(bs, "battle retreat: capture dash");
+		return false;
+	}
 	//
 	BotEntityInfo(bs->enemy, &entinfo);
 	if (EntityIsDead(&entinfo)) {
@@ -2414,7 +2418,7 @@ int AINode_Battle_Retreat(bot_state_t *bs) {
 		return false;
 	}
 	//check for nearby goals periodicly
-	if (bs->check_time < FloatTime()) {
+	if (bs->check_time < FloatTime() && !IG_CarrierDash(bs)) {	/* IG: B3, no item detours on a capture dash (ig_dash) */
 		bs->check_time = FloatTime() + 1;
 		range = 150;
 #ifdef CTF
