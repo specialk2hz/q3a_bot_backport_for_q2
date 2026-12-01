@@ -20,6 +20,9 @@ of the License, or (at your option) any later version.
 /* needs: urgency 0 (none) .. 1 */
 enum { IGN_WEAPON, IGN_FIT, IGN_NUM };
 
+/* entry types of the enemies section: a player seen (what: its client number; value: the way it faced, yaw) */
+enum { IGS_NONE, IGS_ENEMY, IGS_MATE };
+
 /* errand kinds: the arm-up proper, a top-up detour, the railgun trip */
 enum { IGE_NONE, IGE_REARM, IGE_TOPUP, IGE_RAIL };
 
@@ -70,5 +73,11 @@ igm_entry_t *IG_MemFind(igm_section_t *sec, int what, int type);
 void IG_MemExpire(igm_section_t *sec);
 void IG_MemLog(int client);
 const char *IG_MemErrandName(int kind);
+/* sightings (B3: enemy memory; libvar ig_memsee, with ig_botarm): ai_ig_mem.c */
+struct bot_state_s;
+void IG_MemSee(struct bot_state_s *bs);
+int IG_InOurBase(struct bot_state_s *bs, const vec3_t point);
+int IG_MemSeenCount(struct bot_state_s *bs, int type, float maxage, int inourbase);
+float IG_MemLastSeen(struct bot_state_s *bs, int type);
 
 #endif

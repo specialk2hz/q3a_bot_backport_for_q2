@@ -11,6 +11,7 @@ of the License, or (at your option) any later version.
 
 #include "../botlib/ai_q2_compat.h"
 #include "ai_main.h"
+#include "ai_dmq3.h"
 #include "ai_ig_mem.h"
 
 float LibVarValue(const char *var_name, const char *value);
@@ -114,4 +115,83 @@ void IG_MemLog(int client)
 	if (!strcmp(line, last[client])) return;
 	Q_strncpyz(last[client], line, sizeof(last[client]));
 	BotAI_Print(PRT_MESSAGE, "igmem %d %.1f %s\n", client, FloatTime(), line);
+}
+
+/* Sightings -- the enemy memory of B3 (libvar ig_memsee, pushed with ig_botarm; the 2026-12-01 design: "enemy last
+ * seen: place, time, heading; 10 s"). Every think the bot notes each player it can see -- in its view
+ * (ig_memseefov, 140 degrees) and not behind a wall -- in its enemies section: an enemy or a mate, where, when, the
+ * way it faced. Kept ig_memseenlife (10) s. Own sightings only: what the bot itself saw, as a player would. It
+ * changes nothing on its own; the carrier's stances read it (safe, overrun). libvar ig_seelog 1: a line a bot
+ * every 2 s -- `igsee <client> <t> enemies <n> (<in our base>) mates <n> (<in our base>) last enemy <s ago>`. */
+void IG_MemSee(bot_state_t *bs)
+{
+	static float logged[MAX_CLIENTS];
+	igmem_t *m;
+	aas_entityinfo_t ent;
+	int i, c = bs->client;
+	float now = FloatTime(), life, fov, last;
+
+	if (c < 0 || c >= MAX_CLIENTS || !LibVarValue("ig_memsee", "0")) return;
+	m = IG_Mem(c);
+	for (i = 0; i < m->enemies.num; i++)	/* a new map's clock: what was seen before it is gone */
+		if (m->enemies.entry[i].when > now) { m->enemies.num = 0; break; }
+	IG_MemExpire(&m->enemies);
+	if (BotIsDead(bs)) return;
+	life = LibVarValue("ig_memseenlife", "10");
+	fov = LibVarValue("ig_memseefov", "140");
+	for (i = 0; i < maxclients && i < MAX_CLIENTS; i++) {	/* the players' slots only */
+		if (i == c) continue;
+		BotEntityInfo(i, &ent);
+		if (!ent.valid || EntityIsDead(&ent)) continue;
+		if (BotEntityVisible(bs->entitynum, bs->eye, bs->viewangles, fov, i) <= 0) continue;
+		IG_MemNote(&m->enemies, c, i, BotSameTeam(bs, i) ? IGS_MATE : IGS_ENEMY, ent.origin, now + life, ent.angles[YAW]);
+	}
+	if (LibVarValue("ig_seelog", "0") && (now - logged[c] >= 2 || now < logged[c])) {
+		logged[c] = now;
+		last = IG_MemLastSeen(bs, IGS_ENEMY);
+		BotAI_Print(PRT_MESSAGE, "igsee %d %.1f enemies %d (%d) mates %d (%d) last enemy %.1f\n", c, now,
+			IG_MemSeenCount(bs, IGS_ENEMY, life, 0), IG_MemSeenCount(bs, IGS_ENEMY, life, 1),
+			IG_MemSeenCount(bs, IGS_MATE, life, 0), IG_MemSeenCount(bs, IGS_MATE, life, 1), last >= 0 ? now - last : -1);
+	}
+}
+
+/* our base: within ig_basetime (4) s of route from our flag stand (the design: no hand-marking per map) */
+int IG_InOurBase(bot_state_t *bs, const vec3_t point)
+{
+	bot_goal_t *own = BotTeam(bs) == TEAM_RED ? &ctf_redflag : BotTeam(bs) == TEAM_BLUE ? &ctf_blueflag : NULL;
+	int area, tt;
+
+	if (gametype != GT_CTF || !own || !own->areanum) return 0;
+	area = BotPointAreaNum((float *) point);
+	if (area <= 0) return 0;
+	tt = trap_AAS_AreaTravelTimeToGoalArea(area, (float *) point, own->areanum, TFL_DEFAULT);
+	return tt > 0 && tt <= LibVarValue("ig_basetime", "4") * 100;
+}
+
+/* how many players of a type the bot saw within maxage s (in our base only, if asked) */
+int IG_MemSeenCount(bot_state_t *bs, int type, float maxage, int inourbase)
+{
+	igmem_t *m = IG_Mem(bs->client);
+	float now = FloatTime();
+	int i, n = 0;
+
+	for (i = 0; i < m->enemies.num; i++) {
+		igm_entry_t *e = &m->enemies.entry[i];
+		if (e->type != type || now - e->when > maxage) continue;
+		if (inourbase && !IG_InOurBase(bs, e->where)) continue;
+		n++;
+	}
+	return n;
+}
+
+/* when the bot last saw a player of the type (-1: not in memory) */
+float IG_MemLastSeen(bot_state_t *bs, int type)
+{
+	igmem_t *m = IG_Mem(bs->client);
+	float last = -1;
+	int i;
+
+	for (i = 0; i < m->enemies.num; i++)
+		if (m->enemies.entry[i].type == type && m->enemies.entry[i].when > last) last = m->enemies.entry[i].when;
+	return last;
 }

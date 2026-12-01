@@ -43,6 +43,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "ai_dmnet.h"
 #include "ai_vcmd.h"
 #include "ai_ig.h"	/* IG: IG_BrainStatus */
+#include "ai_ig_mem.h"	/* IG: IG_MemSee */
 
 //
 #include "chars.h"
@@ -839,6 +840,7 @@ int BotAI(int client, float thinktime) {
 	bs->eye[2] += bs->cur_ps.viewheight;
 	//get the area the bot is in
 	bs->areanum = BotPointAreaNum(bs->origin);
+	IG_MemSee(bs);	/* IG: B3, the players the bot sees, into its memory (ig_memsee) */
 	//the real AI
 	BotDeathmatchAI(bs, thinktime);
 	IG_BrainStatus(bs);	/* IG: ig_chasebrain, the status a chasing spectator sees */
