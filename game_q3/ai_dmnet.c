@@ -2456,6 +2456,7 @@ int AINode_Battle_Retreat(bot_state_t *bs) {
 	}
 	//
 	BotAIBlocked(bs, &moveresult, false);
+	IG_MoveDebug(bs, &goal, &moveresult);	/* IG: ig_movedebug in a retreat too */
 	//choose the best weapon to fight with
 	BotChooseWeapon(bs);
 	//if the view is fixed for the movement

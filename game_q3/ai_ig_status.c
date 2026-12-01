@@ -155,3 +155,45 @@ void IG_FireLog(bot_state_t *bs)
 				BotAI_Print(PRT_MESSAGE, "igfire %.0f %s %s thinks %d fired %d ahead %d hold %d\n", now, i ? "water" : "dry",
 							nodes[j], cnt[i][j][0], cnt[i][j][1], cnt[i][j][2], cnt[i][j][3]);
 }
+
+/* libvar ig_carrylog 1: a flag carrier's place each think, whatever its AI node (ig_movedebug's lines cover the
+ * seek node only) -- `igcarry <client> <t> <x y z> area <n> node <name> water <0|1> enemy <client|-1> pitch <p> at <enemy x y z>
+ * near <nearest player> <distance>` */
+/* the nearest other player (team-mate or enemy) and its distance */
+static int IG_CarryNearest(bot_state_t *bs, float *dist)
+{
+	aas_entityinfo_t e;
+	vec3_t d;
+	int i, best = -1;
+	float l;
+
+	*dist = 9999;
+	for (i = 0; i < MAX_CLIENTS; i++) {
+		if (i == bs->client) continue;
+		BotEntityInfo(i, &e);
+		if (!e.valid || EntityIsDead(&e)) continue;
+		VectorSubtract(e.origin, bs->origin, d);
+		l = VectorLength(d);
+		if (l < *dist) { *dist = l; best = i; }
+	}
+	return best;
+}
+
+void IG_CarryLog(bot_state_t *bs)
+{
+	const char *n;
+	aas_entityinfo_t ei;
+	vec3_t eo;
+	float nd;
+
+	if (!LibVarValue("ig_carrylog", "0") || BotIsDead(bs) || !BotCTFCarryingFlag(bs)) return;
+	n = bs->ainode == AINode_Battle_Fight ? "fight" : bs->ainode == AINode_Battle_Retreat ? "retreat" :
+		bs->ainode == AINode_Battle_NBG ? "fight-item" : bs->ainode == AINode_Battle_Chase ? "chase" :
+		bs->ainode == AINode_Seek_LTG ? "seek" : bs->ainode == AINode_Seek_NBG ? "nearby" : "other";
+	VectorClear(eo);
+	if (bs->enemy >= 0) { BotEntityInfo(bs->enemy, &ei); VectorCopy(ei.origin, eo); }
+	BotAI_Print(PRT_MESSAGE, "igcarry %d %.1f %.0f %.0f %.0f area %d node %s water %d enemy %d pitch %.0f at %.0f %.0f %.0f near %d %.0f\n",
+				bs->client, FloatTime(), bs->origin[0], bs->origin[1], bs->origin[2], bs->areanum, n,
+				(trap_AAS_PointContents(bs->eye) & CONTENTS_WATER) != 0, bs->enemy, bs->viewangles[PITCH],
+				eo[0], eo[1], eo[2], IG_CarryNearest(bs, &nd), nd);
+}

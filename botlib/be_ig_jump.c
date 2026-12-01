@@ -574,3 +574,27 @@ void IG_GapJumpsAtLoad(void)
 	igfj_offspd = LibVarValue("ig_fastjumpoff", "380");
 	Com_Memset(igfj_on, 0, sizeof(igfj_on));
 }
+
+/* Water jumps that go down (libvar ig_waterjumpfix, with ig_botnav; read at map load). A water jump is the climb
+ * out of water onto a ledge, so it ends above or level with where it starts; bspc also made some that end far
+ * below -- q2ctf1's blue pipe mouth: from the pool's surface (z 144) down into the pipe (z -72), and from the
+ * surface into the ledges in the mouth. A carrier near the surface took one, bobbed there, fell back into the
+ * pool and took it again (Billy saw carriers stuck at the pipe's water-side entrance, 2026-12-01). Those whose
+ * end lies more than ig_waterjumpdrop (32) units below their start are taken out. ig_liftdebug 1 lists them. */
+void IG_WaterJumpsAtLoad(void)
+{
+	int i, n = 0;
+	float drop = LibVarValue("ig_waterjumpdrop", "32");
+
+	if (!LibVarValue("ig_waterjumpfix", "0") || !aasworld.reachability) return;
+	for (i = 1; i < aasworld.reachabilitysize; i++) {
+		aas_reachability_t *r = &aasworld.reachability[i];
+		if ((r->traveltype & TRAVELTYPE_MASK) != TRAVEL_WATERJUMP || r->end[2] >= r->start[2] - drop) continue;
+		r->traveltype = (r->traveltype & ~TRAVELTYPE_MASK) | TRAVEL_INVALID;
+		n++;
+		if (LibVarValue("ig_liftdebug", "0"))
+			botimport.Print(PRT_MESSAGE, "igwaterjump %d from %.0f %.0f %.0f to %.0f %.0f %.0f -> area %d, taken out\n", i,
+				r->start[0], r->start[1], r->start[2], r->end[0], r->end[1], r->end[2], r->areanum);
+	}
+	if (n) botimport.Print(PRT_MESSAGE, "%d water jumps that go down taken out\n", n);
+}

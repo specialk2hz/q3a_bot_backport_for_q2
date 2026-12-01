@@ -280,6 +280,7 @@ int AAS_LoadMap(const char *mapname)
 	IG_PadReachAtLoad(); /* IG: IG-43, pad routes for straight-up pads (links and settings ready, routing not yet) */
 	IG_GapJumpsAtLoad(); /* IG: IG-46, running jumps across gaps bspc left out */
 	IG_ShaftDropsAtLoad(); /* IG: drops into lift shafts at their real price */
+	IG_WaterJumpsAtLoad(); /* IG: water jumps that go down, taken out */
 	//initialize reachability for the new map
 	AAS_InitReachability();
 	//initialize the alternative routing
