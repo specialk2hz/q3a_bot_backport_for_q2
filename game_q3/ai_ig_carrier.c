@@ -17,6 +17,7 @@ of the License, or (at your option) any later version.
 #include "ai_dmq3.h"
 #include "ai_ig.h"
 #include "ai_ig_mem.h"
+#include "inv.h"
 
 int IG_CarrierDash(bot_state_t *bs)
 {
@@ -37,6 +38,36 @@ int IG_CarrierDash(bot_state_t *bs)
  * stand, their flag on it: enemies ignored, no item detours, no arm-up errands -- straight to the flag. Measured
  * before (q2ctf1, 24 x 10 min): of 2697 visits only 6% took the flag; an enemy in sight 82% of the time, 53% of it
  * backing off while firing (the retreat node), 26% picking up items mid-fight, 9% making for the flag. */
+/* The gate on get in and get out (libvar ig_grabgate, 1 with ig_grabgo; the design: "no engagements if the flag is
+ * reachable"; "hurt in the enemy base: a way out without a fight"). Alone, get in and get out took the flag in 28% of
+ * visits against 6%, both flags were out about 80% of the time and standoffs never ended. The grab goes ahead only
+ * for a bot armed (a power weapon with ammo), with health + armour at least ig_grabfit (100), that has not seen more
+ * enemies than mates in their base in the last 5 s; otherwise the stock attacker (with its arm-up) as before. */
+static int IG_SeenInTheirBase(bot_state_t *bs, int type, bot_goal_t *theirs)
+{
+	igmem_t *m = IG_Mem(bs->client);
+	float now = FloatTime(), base = LibVarValue("ig_basetime", "4") * 100;
+	int i, n = 0, area, tt;
+
+	for (i = 0; i < m->enemies.num; i++) {
+		igm_entry_t *e = &m->enemies.entry[i];
+		if (e->type != type || now - e->when > 5) continue;
+		area = BotPointAreaNum(e->where);
+		if (area <= 0) continue;
+		tt = trap_AAS_AreaTravelTimeToGoalArea(area, e->where, theirs->areanum, TFL_DEFAULT);
+		if (tt > 0 && tt <= base) n++;
+	}
+	return n;
+}
+
+static int IG_GrabGate(bot_state_t *bs, bot_goal_t *theirs)
+{
+	if (!LibVarValue("ig_grabgate", "1")) return 1;
+	if (!IG_ArmArmed(bs)) return 0;
+	if (bs->inventory[INVENTORY_HEALTH] + bs->inventory[INVENTORY_ARMOR] < LibVarValue("ig_grabfit", "100")) return 0;
+	return IG_SeenInTheirBase(bs, IGS_ENEMY, theirs) <= IG_SeenInTheirBase(bs, IGS_MATE, theirs);
+}
+
 int IG_GrabAndGo(bot_state_t *bs)
 {
 	bot_goal_t *theirs;
@@ -48,7 +79,8 @@ int IG_GrabAndGo(bot_state_t *bs)
 	theirs = BotTeam(bs) == TEAM_RED ? &ctf_blueflag : &ctf_redflag;
 	if (!theirs->areanum) return 0;
 	tt = trap_AAS_AreaTravelTimeToGoalArea(bs->areanum, bs->origin, theirs->areanum, TFL_DEFAULT);
-	return tt > 0 && tt <= LibVarValue("ig_grabtime", "4") * 100;
+	if (tt <= 0 || tt > LibVarValue("ig_grabtime", "4") * 100) return 0;
+	return IG_GrabGate(bs, theirs);
 }
 
 /* the task says enemies are ignored now: the capture dash, or get in and get out */
