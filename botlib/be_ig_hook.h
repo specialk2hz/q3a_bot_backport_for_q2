@@ -39,6 +39,8 @@ void IG_BlockedResize(void);	/* IG-43, IG-46 */
 void IG_GapJumpsAtLoad(void);	/* IG-46, be_ig_jump.c */
 void IG_ShaftDropsAtLoad(void);	/* lift shafts, be_ig_jump.c */
 void IG_WaterJumpsAtLoad(void);	/* water jumps that go down, taken out: be_ig_jump.c */
+int IG_AASNumAreas(void);	/* the area count: be_ig_jump.c */
+int IG_AASStandPoint(int areanum, vec3_t point);	/* a standing point in an area, or 0: be_ig_jump.c */
 int IG_ShaftHookBlocked(int reachnum, const vec3_t origin, int client);
 int IG_IsShaftHook(int reachnum);
 int IG_LastTravel(int client);	/* ig_chasebrain: the last route step's travel type (be_ai_move.c) */

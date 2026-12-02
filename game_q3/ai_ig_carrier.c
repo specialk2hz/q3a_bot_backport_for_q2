@@ -56,3 +56,222 @@ int IG_IgnoreEnemies(bot_state_t *bs)
 {
 	return IG_CarrierDash(bs) || IG_GrabAndGo(bs);
 }
+
+/* The standoff (libvar ig_hold; Billy, 2026-12-02 on 27914): a carrier whose own flag is not on its stand.
+ *  - roam: an enemy carries our flag. The carrier stays around our base and keeps moving: it re-arms from our base
+ *    (IG_ArmCarrierItem: what an arm-up would want, within ig_holdarmdist 900 of our stand) when not armed or fit,
+ *    else moves between spots in our base hidden from where it saw enemies in the last ig_holdseen (10) s, a new one
+ *    when it gets there or every ig_roamtime (4) s; never parked on the stand.
+ *  - hold: our flag lies dropped, waiting to be returned (we killed their carrier). The carrier waits at a spot
+ *    near our stand, hidden as above, ready to capture the moment it is back.
+ *  - overrun (ig_overrun): at least two enemies, and more enemies than mates, seen in our base in the last 5 s: high
+ *    ground in our half (ig_holdhigh, 64 units over our stand), away from the enemies, near a mate it saw, moving
+ *    between spots; it clears when the bot sees the balance restored or after 10 s without a look.
+ * The stock carrier touched its empty stand and wandered near the base 5-15 s with no goal; item goals pulled it out
+ * -- 78 of 92 carriers killed died with both flags out (2026-11-29). Spots: the areas within ig_holdbase (3) s of our
+ * stand (base), and in our half 64 units higher (high), listed once a map. Only once the carrier is in our base
+ * (overrun aside): before that, the stock rush home. */
+#include "../botlib/be_ig_hook.h"
+
+#define IGH_SPOTS	96
+static struct { int n, area[IGH_SPOTS]; vec3_t p[IGH_SPOTS]; } igh_base[2], igh_high[2];
+static int igh_built[2], igh_builtfor[2];	/* (our stand's area and the area count it was built for: a new map rebuilds) */
+static float igh_builttime[2];
+static struct { int area, overrun, from, mode, item; vec3_t p, fromp; float next, overrunsince, itemuntil; bot_goal_t itemgoal; } igh[MAX_CLIENTS];	/* from: the bot's last area on the ground; mode: IGH_* */
+enum { IGH_NONE, IGH_ROAM, IGH_HOLD, IGH_OVERRUN };
+
+static int IG_HoldCmpZ(const void *a, const void *b)
+{
+	float d = ((const float *) a)[1] - ((const float *) b)[1];
+	return d < 0 ? 1 : d > 0 ? -1 : 0;	/* highest first */
+}
+
+/* the spots: base = areas within ig_holdbase (3) s of our stand; high = our half outside the base (nearer our stand
+ * than theirs), its highest ig_holdhighpart (0.25) -- on q2ctf1 the stands sit near the top of each base, so "higher
+ * than our stand" left a dozen ledges none could walk to */
+static void IG_HoldSpots(bot_state_t *bs, int t, bot_goal_t *own, bot_goal_t *their)
+{
+	int a, n = IG_AASNumAreas(), nb = 0, nh = 0, tto, ttt, k, keep;
+	static int ab[4096];
+	static float ah[4096][2];	/* area, z */
+	vec3_t p;
+	float basemax = LibVarValue("ig_holdbase", "3") * 100;
+
+	for (a = 1; a < n; a++) {
+		if (!IG_AASStandPoint(a, p)) continue;
+		tto = trap_AAS_AreaTravelTimeToGoalArea(a, p, own->areanum, TFL_DEFAULT);
+		if (tto <= 0) continue;
+		if (tto <= basemax) { if (nb < 4096) ab[nb++] = a; continue; }
+		ttt = trap_AAS_AreaTravelTimeToGoalArea(a, p, their->areanum, TFL_DEFAULT);
+		if (ttt > 0 && tto < ttt && nh < 4096) { ah[nh][0] = a; ah[nh][1] = p[2]; nh++; }
+	}
+	qsort(ah, nh, sizeof(ah[0]), IG_HoldCmpZ);
+	keep = (int) (nh * LibVarValue("ig_holdhighpart", "0.25"));
+	igh_base[t].n = igh_high[t].n = 0;
+	for (k = 0; k < IGH_SPOTS && k < nb; k++) {
+		a = ab[(int) ((float) k * nb / (nb < IGH_SPOTS ? nb : IGH_SPOTS))];
+		igh_base[t].area[k] = a; IG_AASStandPoint(a, igh_base[t].p[k]); igh_base[t].n++;
+	}
+	for (k = 0; k < IGH_SPOTS && k < keep; k++) {
+		a = (int) ah[(int) ((float) k * keep / (keep < IGH_SPOTS ? keep : IGH_SPOTS))][0];
+		igh_high[t].area[k] = a; IG_AASStandPoint(a, igh_high[t].p[k]); igh_high[t].n++;
+	}
+	igh_built[t] = 1;
+	igh_builtfor[t] = own->areanum * 65536 + n;
+	igh_builttime[t] = FloatTime();
+	if (LibVarValue("ig_holdlog", "0"))
+		BotAI_Print(PRT_MESSAGE, "ighold spots team %d base %d (of %d) high %d (of %d in our half, z %.0f and up)\n", t, igh_base[t].n, nb,
+			igh_high[t].n, nh, keep > 0 ? ah[keep - 1][1] : 0);
+}
+
+/* how many of the enemies the bot saw in the last maxage s could see point */
+static int IG_HoldExposed(bot_state_t *bs, const vec3_t point, float maxage)
+{
+	igmem_t *m = IG_Mem(bs->client);
+	vec3_t eye, them;
+	bsp_trace_t tr;
+	int i, n = 0;
+	float now = FloatTime();
+
+	VectorCopy(point, eye);
+	eye[2] += 22;
+	for (i = 0; i < m->enemies.num; i++) {
+		igm_entry_t *e = &m->enemies.entry[i];
+		if (e->type != IGS_ENEMY || now - e->when > maxage) continue;
+		VectorCopy(e->where, them);
+		them[2] += 22;
+		BotAI_Trace(&tr, eye, NULL, NULL, them, bs->entitynum, CONTENTS_SOLID | CONTENTS_PLAYERCLIP);
+		if (tr.fraction >= 1) n++;
+	}
+	return n;
+}
+
+/* nearest distance from point to an enemy (or mate) seen in the last maxage s; 9999 if none */
+static float IG_HoldNearest(bot_state_t *bs, const vec3_t point, int type, float maxage)
+{
+	igmem_t *m = IG_Mem(bs->client);
+	float d, best = 9999, now = FloatTime();
+	int i;
+
+	for (i = 0; i < m->enemies.num; i++) {
+		igm_entry_t *e = &m->enemies.entry[i];
+		if (e->type != type || now - e->when > maxage) continue;
+		d = Distance(point, e->where);
+		if (d < best) best = d;
+	}
+	return best;
+}
+
+/* our flag dropped (not on its stand, and no player carries it): the HUD shows players as much */
+static int IG_OurFlagDropped(bot_state_t *bs)
+{
+	aas_entityinfo_t ent;
+	int i, bit = BotTeam(bs) == TEAM_RED ? (1 << PW_REDFLAG) : (1 << PW_BLUEFLAG);
+
+	for (i = 0; i < maxclients && i < MAX_CLIENTS; i++) {
+		BotEntityInfo(i, &ent);
+		if (ent.valid && !EntityIsDead(&ent) && (ent.powerups & bit)) return 0;
+	}
+	return 1;
+}
+
+int IG_StandoffGoal(bot_state_t *bs, bot_goal_t *goal)
+{
+	bot_goal_t *own, *their;
+	int c = bs->client, t, i, best = -1, overrun, enemies, mates, tt, mode;
+	float now = FloatTime(), score, bestscore = 0, seen = LibVarValue("ig_holdseen", "10");
+	vec3_t *pts;
+	int *areas, num;
+
+	if (gametype != GT_CTF || !LibVarValue("ig_hold", "0") || c < 0 || c >= MAX_CLIENTS || !BotCTFCarryingFlag(bs)) return 0;
+	if ((BotTeam(bs) == TEAM_RED ? bs->redflagstatus : bs->blueflagstatus) == 0) { igh[c].area = 0; igh[c].mode = IGH_NONE; return 0; }	/* our flag home: the dash */
+	t = BotTeam(bs) == TEAM_RED ? 0 : 1;
+	own = t == 0 ? &ctf_redflag : &ctf_blueflag;
+	their = t == 0 ? &ctf_blueflag : &ctf_redflag;
+	if (!own->areanum || !their->areanum) return 0;
+	if (!igh_built[t] || now < igh_builttime[t] || igh_builtfor[t] != own->areanum * 65536 + IG_AASNumAreas()) IG_HoldSpots(bs, t, own, their);
+	if (now < igh[c].next - 60 || now < igh[c].itemuntil - 60) igh[c].next = igh[c].itemuntil = 0;	/* a new map's clock */
+	if (bs->areanum > 0) { igh[c].from = bs->areanum; VectorCopy(bs->origin, igh[c].fromp); }	/* (in the air: none) */
+	/* overrun: seen in our base in the last 5 s */
+	enemies = IG_MemSeenCount(bs, IGS_ENEMY, 5, 1);
+	mates = IG_MemSeenCount(bs, IGS_MATE, 5, 1);
+	overrun = LibVarValue("ig_overrun", "1") && enemies >= 2 && enemies > mates;
+	if (overrun) { igh[c].overrun = 1; igh[c].overrunsince = now; }
+	else if (igh[c].overrun && (now - igh[c].overrunsince > 10 || (mates >= enemies && mates > 0))) igh[c].overrun = 0;
+	mode = igh[c].overrun ? IGH_OVERRUN : IG_OurFlagDropped(bs) ? IGH_HOLD : IGH_ROAM;
+	if (mode != igh[c].mode) { igh[c].mode = mode; igh[c].next = 0; igh[c].item = 0; }	/* a new mode: choose at once (Phobos sat at his spot when the base was overrun, 27914) */
+	/* not in our base yet and not overrun: the stock rush home */
+	if (mode != IGH_OVERRUN && !IG_InOurBase(bs, bs->origin)) { igh[c].area = 0; return 0; }
+	/* roam: re-arm from our base first */
+	if (mode == IGH_ROAM) {
+		if (igh[c].item && (now > igh[c].itemuntil || trap_BotTouchingGoal(bs->origin, &igh[c].itemgoal))) { igh[c].item = 0; igh[c].next = 0; }
+		if (!igh[c].item && now >= igh[c].next && IG_ArmCarrierItem(bs, bs->tfl, &igh[c].itemgoal)) {
+			igh[c].item = 1;
+			igh[c].itemuntil = now + 8;
+			if (LibVarValue("ig_holdlog", "0")) {
+				char name[48];
+				trap_BotGoalName(igh[c].itemgoal.number, name, sizeof(name));
+				BotAI_Print(PRT_MESSAGE, "ighold %d %.1f re-arm %s\n", c, now, name);
+			}
+		}
+		if (igh[c].item) { *goal = igh[c].itemgoal; return 1; }
+		if (igh[c].area && Distance(bs->origin, igh[c].p) < 64) igh[c].next = 0;	/* there: on to the next */
+	}
+	if (!igh[c].area || now >= igh[c].next) {
+		igh[c].next = now + (mode == IGH_ROAM ? LibVarValue("ig_roamtime", "4") : LibVarValue("ig_holdthink", "2"));
+		pts = mode == IGH_OVERRUN ? igh_high[t].p : igh_base[t].p;
+		areas = mode == IGH_OVERRUN ? igh_high[t].area : igh_base[t].area;
+		num = mode == IGH_OVERRUN ? igh_high[t].n : igh_base[t].n;
+		if (mode == IGH_OVERRUN && !num) { pts = igh_base[t].p; areas = igh_base[t].area; num = igh_base[t].n; }
+		for (i = 0; i < num; i++) {
+			if (areas[i] == own->areanum) continue;	/* never parked on the stand */
+			score = 1000 * IG_HoldExposed(bs, pts[i], seen);
+			if (mode == IGH_OVERRUN) {
+				float ne = IG_HoldNearest(bs, pts[i], IGS_ENEMY, seen);
+				score -= 0.5f * (ne < 9999 ? ne : 1500);
+				if (IG_HoldNearest(bs, pts[i], IGS_MATE, seen) < 400) score -= 200;
+				if (areas[i] == igh[c].area) score += LibVarValue("ig_overrunmove", "100");	/* move on */
+			} else if (mode == IGH_HOLD) {
+				tt = trap_AAS_AreaTravelTimeToGoalArea(areas[i], pts[i], own->areanum, TFL_DEFAULT);
+				score += tt > 0 ? tt : 500;	/* near the stand, to capture at once */
+				if (areas[i] == igh[c].area) score -= 150;	/* keep the spot unless another is clearly better */
+			} else {
+				score += 300 * random();	/* roam: a varied round of the base */
+				if (Distance(pts[i], bs->origin) < 200) score += 300;	/* somewhere else */
+			}
+			/* from the bot's last ground area: mid-hop it has none, and every spot looked out of reach */
+			tt = igh[c].from > 0 ? trap_AAS_AreaTravelTimeToGoalArea(igh[c].from, igh[c].fromp, areas[i], bs->tfl) : 0;	/* (the carrier's own travel flags: the grapple too) */
+			if (tt <= 0) continue;
+			score += 0.3f * tt;	/* (a spot it can reach soon) */
+			if (best < 0 || score < bestscore) { best = i; bestscore = score; }
+		}
+		if (best < 0) {
+			if (LibVarValue("ig_holdlog", "0") >= 2)
+				BotAI_Print(PRT_MESSAGE, "ighold %d %.1f none of %d %s spots reachable from area %d\n", c, now, num, mode == IGH_OVERRUN ? "high" : "base", igh[c].from);
+			igh[c].next = 0;	/* none reachable from here: look again next think */
+			if (!igh[c].area) return 0;
+		} else {
+			if (LibVarValue("ig_holdlog", "0") && areas[best] != igh[c].area)
+				BotAI_Print(PRT_MESSAGE, "ighold %d %.1f %s at %.0f %.0f %.0f to %.0f %.0f %.0f score %.0f seen %d/%d\n", c, now,
+					mode == IGH_OVERRUN ? "overrun" : mode == IGH_HOLD ? "hold" : "roam", bs->origin[0], bs->origin[1], bs->origin[2],
+					pts[best][0], pts[best][1], pts[best][2], bestscore, enemies, mates);
+			igh[c].area = areas[best];
+			VectorCopy(pts[best], igh[c].p);
+		}
+	}
+	memset(goal, 0, sizeof(*goal));
+	VectorCopy(igh[c].p, goal->origin);
+	goal->areanum = igh[c].area;
+	VectorSet(goal->mins, -8, -8, -8);
+	VectorSet(goal->maxs, 8, 8, 8);
+	return 1;
+}
+
+/* for the chase line (ai_ig_status.c): what the standoff carrier is doing, or NULL */
+const char *IG_HoldState(int client)
+{
+	if (client < 0 || client >= MAX_CLIENTS || !igh[client].mode || (!igh[client].area && !igh[client].item)) return NULL;
+	if (igh[client].mode == IGH_OVERRUN) return "standoff, overrun";
+	if (igh[client].mode == IGH_HOLD) return "hold";
+	return igh[client].item ? "standoff, re-arm" : "standoff, roam";
+}

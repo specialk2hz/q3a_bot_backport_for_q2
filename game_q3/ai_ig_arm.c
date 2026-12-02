@@ -688,3 +688,22 @@ int IG_SwimFire(bot_state_t *bs, bot_moveresult_t *mr)
 	if (DotProduct(d, mr->movedir) / VectorLength(mr->movedir) < cos(DEG2RAD(LibVarValue("ig_swimfireangle", "60")))) return 0;
 	return BotEntityVisible(bs->entitynum, bs->eye, bs->viewangles, 360, bs->enemy) > 0;
 }
+
+/* B3's standoff (ai_ig_carrier.c; Billy, 2026-12-02: a carrier whose flag an enemy holds stays around our base, keeps
+ * moving and re-arms): the arm item it wants, from our base only -- within ig_holdarmdist (900) of our stand. */
+static float IG_ArmWantInBase(const char *cls, const vec3_t org, void *ctx)
+{
+	bot_state_t *bs = ctx;
+	bot_goal_t *own = BotTeam(bs) == TEAM_RED ? &ctf_redflag : &ctf_blueflag;
+
+	if (Distance(org, own->origin) > LibVarValue("ig_holdarmdist", "900")) return 0;
+	return IG_ArmWant(cls, org, ctx);
+}
+
+int IG_ArmCarrierItem(bot_state_t *bs, int tfl, bot_goal_t *goal)
+{
+	if (!IG_ArmOn() || (IG_ArmArmed(bs) && IG_ArmFit(bs))) return 0;
+	trap_BotEmptyGoalStack(bs->gs);
+	if (!IG_ArmChooseC(bs->gs, bs->origin, tfl, IG_ArmWantInBase, bs, 0, 0)) return 0;
+	return trap_BotGetTopGoal(bs->gs, goal);
+}

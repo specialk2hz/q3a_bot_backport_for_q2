@@ -82,6 +82,9 @@ int  IG_SwimFire(bot_state_t *bs, bot_moveresult_t *mr);	/* a swimmer aims at it
 int  IG_CarrierDash(bot_state_t *bs);	/* B3: the capture dash: ai_ig_carrier.c */
 int  IG_GrabAndGo(bot_state_t *bs);	/* B3: get in and get out: ai_ig_carrier.c */
 int  IG_IgnoreEnemies(bot_state_t *bs);	/* B3: the dash or a grab: ai_ig_carrier.c */
+int  IG_StandoffGoal(bot_state_t *bs, bot_goal_t *goal);
+int  IG_ArmCarrierItem(bot_state_t *bs, int tfl, bot_goal_t *goal);	/* B3: a standoff carrier re-arms in our base: ai_ig_arm.c */	/* B3: the standoff hold: ai_ig_carrier.c */
+const char *IG_HoldState(int client);	/* B3: the hold, for the chase line: ai_ig_carrier.c */
 void IG_ArmAttackDist(bot_state_t *bs, float *dist, float *range);
 int  IG_WeapKeep(bot_state_t *bs, int pick);
 

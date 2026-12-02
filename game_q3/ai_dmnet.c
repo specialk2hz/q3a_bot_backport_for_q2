@@ -1056,6 +1056,7 @@ int BotLongTermGoal(bot_state_t *bs, int tfl, int retreat, bot_goal_t *goal) {
 	//
 	if (IG_ArmDrillGoal(bs, goal)) return 1;	/* IG: the re-arm drill (ig_armdrill) */
 	if (IG_ArmUpWanted(bs)) return IG_ArmUpGoal(bs, tfl, goal);	/* IG: B2, arming up before any task (ig_arm) */
+	if (IG_StandoffGoal(bs, goal)) return 1;	/* IG: B3, a carrier in a standoff holds a safe spot (ig_hold) */
 	//if the bot is leading someone and not retreating
 	if (bs->lead_time > 0 && !retreat) {
 		if (bs->lead_time < FloatTime()) {

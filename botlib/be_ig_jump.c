@@ -598,3 +598,24 @@ void IG_WaterJumpsAtLoad(void)
 	}
 	if (n) botimport.Print(PRT_MESSAGE, "%d water jumps that go down taken out\n", n);
 }
+
+/* For the brain's spot choices (B3's standoff hold, game_q3/ai_ig_carrier.c): how many areas, and a standing point in
+ * one -- grounded, no liquid, a standing player fits (0 otherwise). The point is the area's centre at its floor. */
+int IG_AASNumAreas(void)
+{
+	return aasworld.loaded ? aasworld.numareas : 0;
+}
+
+int IG_AASStandPoint(int areanum, vec3_t point)
+{
+	aas_areasettings_t *s;
+	aas_area_t *a;
+
+	if (!aasworld.loaded || areanum <= 0 || areanum >= aasworld.numareas) return 0;
+	s = &aasworld.areasettings[areanum];
+	if (!(s->areaflags & AREA_GROUNDED) || (s->areaflags & AREA_LIQUID) || !(s->presencetype & PRESENCE_NORMAL)) return 0;
+	a = &aasworld.areas[areanum];
+	VectorCopy(a->center, point);
+	point[2] = a->mins[2] + 1;
+	return AAS_PointAreaNum(point) == areanum;
+}
