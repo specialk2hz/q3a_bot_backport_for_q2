@@ -303,6 +303,10 @@ static float IG_ArmWantUnclaimed(const char *cls, const vec3_t org, void *ctx)
 {
 	float w = igarm_inner(cls, org, ctx);
 
+	/* a defender re-arms and tops up in our base only (libvar ig_armdefendbase, 1): with one defender a team (the
+	 * roles, ig_roles) our flag was left unguarded 26% of the time, against 13%, while it went for items in our half */
+	if (w > 0 && ((bot_state_t *) ctx)->ltgtype == LTG_DEFENDKEYAREA && LibVarValue("ig_armdefendbase", "1") &&
+		!IG_InOurBase(ctx, org)) return 0;
 	if (w > 0 && IG_ArmClaimed(ctx, org)) {
 		igarm_claimhit = 1;
 		return 0;
