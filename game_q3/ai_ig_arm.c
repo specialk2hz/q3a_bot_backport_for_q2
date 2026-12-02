@@ -393,6 +393,7 @@ int IG_ArmUpWanted(bot_state_t *bs)
 		MEM(c)->nerrands = 0;
 		return 0;
 	}
+	if (IG_GrabAndGo(bs)) return 0;	/* B3, get in and get out: no errand in their base (ig_grabgo); the errand resumes after */
 	MEM(c)->need[IGN_WEAPON] = !IG_ArmArmed(bs);
 	MEM(c)->need[IGN_FIT] = !IG_ArmFit(bs);
 	need = MEM(c)->need[IGN_WEAPON] || MEM(c)->need[IGN_FIT];

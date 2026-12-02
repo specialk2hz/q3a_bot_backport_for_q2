@@ -1691,6 +1691,10 @@ int AINode_Seek_NBG(bot_state_t *bs) {
 		AIEnter_Respawn(bs, "seek nbg: bot dead");
 		return false;
 	}
+	if (IG_IgnoreEnemies(bs)) {	/* IG: B3, the capture dash or a grab: straight on (ig_dash, ig_grabgo) */
+		AIEnter_Seek_LTG(bs, "seek nbg: task ignores enemies");
+		return false;
+	}
 	//
 	bs->tfl = TFL_DEFAULT;
 	if (bot_grapple.integer) bs->tfl |= TFL_GRAPPLEHOOK;
@@ -1877,7 +1881,7 @@ int AINode_Seek_LTG(bot_state_t *bs)
 		return true;
 	}
 	//check for nearby goals periodicly
-	if (bs->check_time < FloatTime() && !IG_CarrierDash(bs)) {	/* IG: B3, no item detours on a capture dash (ig_dash) */
+	if (bs->check_time < FloatTime() && !IG_IgnoreEnemies(bs)) {	/* IG: B3, no item detours on a capture dash or a grab (ig_dash, ig_grabgo) */
 		bs->check_time = FloatTime() + 0.5;
 		//check if the bot wants to camp
 		BotWantsToCamp(bs);
@@ -2019,6 +2023,10 @@ int AINode_Battle_Fight(bot_state_t *bs) {
 	//respawn if dead
 	if (BotIsDead(bs)) {
 		AIEnter_Respawn(bs, "battle fight: bot dead");
+		return false;
+	}
+	if (IG_IgnoreEnemies(bs)) {	/* IG: B3, the capture dash or a grab: straight on (ig_dash, ig_grabgo) */
+		AIEnter_Seek_LTG(bs, "battle fight: task ignores enemies");
 		return false;
 	}
 	//if there is another better enemy
@@ -2240,7 +2248,7 @@ int AINode_Battle_Chase(bot_state_t *bs)
 		return false;
 	}
 	//check for nearby goals periodicly
-	if (bs->check_time < FloatTime() && !IG_CarrierDash(bs)) {	/* IG: B3, no item detours on a capture dash (ig_dash) */
+	if (bs->check_time < FloatTime() && !IG_IgnoreEnemies(bs)) {	/* IG: B3, no item detours on a capture dash or a grab (ig_dash, ig_grabgo) */
 		bs->check_time = FloatTime() + 1;
 		range = 150;
 		//
@@ -2341,8 +2349,8 @@ int AINode_Battle_Retreat(bot_state_t *bs) {
 		AIEnter_Seek_LTG(bs, "battle retreat: no enemy");
 		return false;
 	}
-	if (IG_CarrierDash(bs)) {	/* IG: B3, the capture dash: no retreat, straight home (ig_dash) */
-		AIEnter_Seek_LTG(bs, "battle retreat: capture dash");
+	if (IG_IgnoreEnemies(bs)) {	/* IG: B3, the capture dash or a grab: no retreat, straight on (ig_dash, ig_grabgo) */
+		AIEnter_Seek_LTG(bs, "battle retreat: task ignores enemies");
 		return false;
 	}
 	//
@@ -2418,7 +2426,7 @@ int AINode_Battle_Retreat(bot_state_t *bs) {
 		return false;
 	}
 	//check for nearby goals periodicly
-	if (bs->check_time < FloatTime() && !IG_CarrierDash(bs)) {	/* IG: B3, no item detours on a capture dash (ig_dash) */
+	if (bs->check_time < FloatTime() && !IG_IgnoreEnemies(bs)) {	/* IG: B3, no item detours on a capture dash or a grab (ig_dash, ig_grabgo) */
 		bs->check_time = FloatTime() + 1;
 		range = 150;
 #ifdef CTF
@@ -2529,6 +2537,10 @@ int AINode_Battle_NBG(bot_state_t *bs) {
 	//respawn if dead
 	if (BotIsDead(bs)) {
 		AIEnter_Respawn(bs, "battle nbg: bot dead");
+		return false;
+	}
+	if (IG_IgnoreEnemies(bs)) {	/* IG: B3, the capture dash or a grab: straight on (ig_dash, ig_grabgo) */
+		AIEnter_Seek_LTG(bs, "battle nbg: task ignores enemies");
 		return false;
 	}
 	//if no enemy

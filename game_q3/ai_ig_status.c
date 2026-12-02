@@ -21,6 +21,7 @@ of the License, or (at your option) any later version.
 #include "ai_dmq3.h"
 #include "ai_dmnet.h"
 #include "ai_ig.h"
+#include "ai_ig_mem.h"
 #include "inv.h"
 #include "../botlib/be_ig_hook.h"
 
@@ -201,4 +202,28 @@ void IG_CarryLog(bot_state_t *bs)
 				(trap_AAS_PointContents(bs->eye) & CONTENTS_WATER) != 0, bs->enemy, bs->viewangles[PITCH],
 				eo[0], eo[1], eo[2], IG_CarryNearest(bs, &nd), nd, home,
 				BotTeam(bs) == TEAM_RED ? bs->redflagstatus : bs->blueflagstatus);
+}
+
+/* libvar ig_attacklog 1: a bot inside the enemy base -- within 4 s of route from their flag stand, their flag on it,
+ * not carrying -- each think: `igattack <client> <t> <x y z> tt <route time to their flag> node <name> enemy <client|-1>
+ * task <ltgtype> errand <kind>` (B3: get in and get out; how long attackers fight in the enemy flag room) */
+void IG_AttackLog(bot_state_t *bs)
+{
+	bot_goal_t *theirs;
+	igm_errand_t *e;
+	const char *n;
+	int tt;
+
+	if (!LibVarValue("ig_attacklog", "0") || gametype != GT_CTF || BotIsDead(bs) || BotCTFCarryingFlag(bs)) return;
+	if ((BotTeam(bs) == TEAM_RED ? bs->blueflagstatus : bs->redflagstatus) != 0) return;	/* their flag not home */
+	theirs = BotTeam(bs) == TEAM_RED ? &ctf_blueflag : &ctf_redflag;
+	if (!theirs->areanum) return;
+	tt = trap_AAS_AreaTravelTimeToGoalArea(bs->areanum, bs->origin, theirs->areanum, TFL_DEFAULT);
+	if (tt <= 0 || tt > 400) return;
+	n = bs->ainode == AINode_Battle_Fight ? "fight" : bs->ainode == AINode_Battle_Retreat ? "retreat" :
+		bs->ainode == AINode_Battle_NBG ? "fight-item" : bs->ainode == AINode_Battle_Chase ? "chase" :
+		bs->ainode == AINode_Seek_LTG ? "seek" : bs->ainode == AINode_Seek_NBG ? "nearby" : "other";
+	e = IG_MemErrand(bs->client);
+	BotAI_Print(PRT_MESSAGE, "igattack %d %.1f %.0f %.0f %.0f tt %d node %s enemy %d task %d errand %d\n", bs->client, FloatTime(),
+				bs->origin[0], bs->origin[1], bs->origin[2], tt, n, bs->enemy, bs->ltgtype, e ? e->kind : 0);
 }

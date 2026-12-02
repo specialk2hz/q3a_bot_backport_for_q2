@@ -71,6 +71,7 @@ void IG_ArmRespawn(bot_state_t *bs);
 int IG_ArmTripOn(bot_state_t *bs);	/* on an arm trip: short nearby detours */
 int IG_ArmStatus(bot_state_t *bs, char *out, int size);	/* ig_chasebrain: the arm-up as a line */
 const char *IG_PlanStatus(int c);	/* ig_chasebrain: the planner's move, or NULL (ai_ig_plan.c) */
+void IG_AttackLog(bot_state_t *bs);	/* ig_attacklog: ai_ig_status.c */
 void IG_CarryLog(bot_state_t *bs);	/* ig_carrylog: ai_ig_status.c */
 void IG_FireLog(bot_state_t *bs);	/* ig_firelog: ai_ig_status.c */
 void IG_BrainStatus(bot_state_t *bs);	/* ig_chasebrain: ai_ig_status.c */	/* a death: the next life starts its arm-up afresh */	/* the re-arm drill: back to the flag */
@@ -79,6 +80,8 @@ int  IG_ArmRun(bot_state_t *bs);
 int  IG_ArmHoldFire(bot_state_t *bs);
 int  IG_SwimFire(bot_state_t *bs, bot_moveresult_t *mr);	/* a swimmer aims at its enemy: ai_ig_arm.c */
 int  IG_CarrierDash(bot_state_t *bs);	/* B3: the capture dash: ai_ig_carrier.c */
+int  IG_GrabAndGo(bot_state_t *bs);	/* B3: get in and get out: ai_ig_carrier.c */
+int  IG_IgnoreEnemies(bot_state_t *bs);	/* B3: the dash or a grab: ai_ig_carrier.c */
 void IG_ArmAttackDist(bot_state_t *bs, float *dist, float *range);
 int  IG_WeapKeep(bot_state_t *bs, int pick);
 

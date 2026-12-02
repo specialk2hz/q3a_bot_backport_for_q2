@@ -846,6 +846,7 @@ int BotAI(int client, float thinktime) {
 	IG_BrainStatus(bs);	/* IG: ig_chasebrain, the status a chasing spectator sees */
 	IG_FireLog(bs);	/* IG: ig_firelog, does a bot with an enemy in sight shoot */
 	IG_CarryLog(bs);	/* IG: ig_carrylog, where flag carriers are */
+	IG_AttackLog(bs);	/* IG: ig_attacklog, bots in the enemy base */
 	//set the weapon selection every AI frame
 	trap_EA_SelectWeapon(bs->client, bs->weaponnum);
 	//subtract the delta angles
