@@ -329,9 +329,63 @@ int IG_HuntGoal(bot_state_t *bs, bot_goal_t *goal)
 	return 1;
 }
 
+/* The search (ig_returns; Billy, 2026-12-02: stock returners went to their flag stand and camped it -- the enemy
+ * carrier, roaming its base under the same rules, never came): a bot to return our flag, with no sighting of the
+ * carrier in the last ig_huntseen (10) s, searches their base -- the spots their carrier hides in (the hold's spot
+ * list, built for their team). It takes the spot it can reach soonest that it has not looked at in the last
+ * ig_searchrecent (20) s and that no mate searching is heading for within 300 units (so two or three searchers come
+ * from different sides), a new one on arrival or every ig_searchtime (8) s. A sighting turns the search into the
+ * hunt. */
+static struct { int spot; float until, looked[IGH_SPOTS]; } igs[MAX_CLIENTS];
+
+int IG_SearchGoal(bot_state_t *bs, bot_goal_t *goal)
+{
+	bot_goal_t *own, *their;
+	int c = bs->client, t, i, j, best = -1, tt;
+	float now = FloatTime(), score, bestscore = 0;
+
+	if (gametype != GT_CTF || !LibVarValue("ig_returns", "0") || BotCTFCarryingFlag(bs) || c < 0 || c >= MAX_CLIENTS) return 0;
+	if (bs->ltgtype != LTG_RETURNFLAG || !IG_OurFlagCarried(bs)) { igs[c].spot = -1; return 0; }
+	t = BotTeam(bs) == TEAM_RED ? 1 : 0;	/* their team's index */
+	own = t == 0 ? &ctf_redflag : &ctf_blueflag;	/* (their stand, as the hold's spots are built from a team's own) */
+	their = t == 0 ? &ctf_blueflag : &ctf_redflag;
+	if (!own->areanum || !their->areanum) return 0;
+	if (!igh_built[t] || now < igh_builttime[t] || igh_builtfor[t] != own->areanum * 65536 + IG_AASNumAreas()) IG_HoldSpots(bs, t, own, their);
+	if (!igh_base[t].n) return 0;
+	if (now < igs[c].until - 60) { igs[c].until = 0; memset(igs[c].looked, 0, sizeof(igs[c].looked)); }	/* a new map's clock */
+	if (igs[c].spot >= igh_base[t].n) igs[c].spot = -1;
+	if (igs[c].spot >= 0 && Distance(bs->origin, igh_base[t].p[igs[c].spot]) < 96) {	/* there: looked */
+		igs[c].looked[igs[c].spot] = now;
+		igs[c].spot = -1;
+	}
+	if (igs[c].spot < 0 || now > igs[c].until) {
+		for (i = 0; i < igh_base[t].n; i++) {
+			tt = trap_AAS_AreaTravelTimeToGoalArea(bs->areanum > 0 ? bs->areanum : igh_base[t].area[i], bs->origin, igh_base[t].area[i], bs->tfl);
+			if (tt <= 0) continue;
+			score = tt + 100 * random();
+			if (igs[c].looked[i] && now - igs[c].looked[i] < LibVarValue("ig_searchrecent", "20")) score += 400;
+			for (j = 0; j < MAX_CLIENTS; j++)	/* a mate already heading near it: another side */
+				if (j != c && igs[j].spot >= 0 && igs[j].spot < igh_base[t].n && now <= igs[j].until && BotSameTeam(bs, j) &&
+					Distance(igh_base[t].p[igs[j].spot], igh_base[t].p[i]) < 300) score += 600;
+			if (best < 0 || score < bestscore) { best = i; bestscore = score; }
+		}
+		if (best < 0) return 0;
+		igs[c].spot = best;
+		igs[c].until = now + LibVarValue("ig_searchtime", "8");
+	}
+	memset(goal, 0, sizeof(*goal));
+	VectorCopy(igh_base[t].p[igs[c].spot], goal->origin);
+	goal->areanum = igh_base[t].area[igs[c].spot];
+	VectorSet(goal->mins, -8, -8, -8);
+	VectorSet(goal->maxs, 8, 8, 8);
+	igr_state[c] = 3;
+	return 1;
+}
+
 /* for the chase line */
 const char *IG_ReturnState(int client)
 {
 	if (client < 0 || client >= MAX_CLIENTS) return NULL;
-	return igr_state[client] == 1 ? "return: dropped flag" : igr_state[client] == 2 ? "hunt: carrier last seen" : NULL;
+	return igr_state[client] == 1 ? "return: dropped flag" : igr_state[client] == 2 ? "hunt: carrier last seen" :
+		igr_state[client] == 3 ? "search: their base" : NULL;
 }

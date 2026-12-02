@@ -87,6 +87,7 @@ int  IG_ArmCarrierItem(bot_state_t *bs, int tfl, bot_goal_t *goal);	/* B3: a sta
 const char *IG_HoldState(int client);
 int  IG_ReturnDropped(bot_state_t *bs, bot_goal_t *goal);	/* B5: ai_ig_carrier.c */
 int  IG_HuntGoal(bot_state_t *bs, bot_goal_t *goal);	/* B5: ai_ig_carrier.c */
+int  IG_SearchGoal(bot_state_t *bs, bot_goal_t *goal);	/* B5: ai_ig_carrier.c */
 const char *IG_ReturnState(int client);	/* B5, for the chase line: ai_ig_carrier.c */	/* B3: the hold, for the chase line: ai_ig_carrier.c */
 void IG_ArmAttackDist(bot_state_t *bs, float *dist, float *range);
 int  IG_WeapKeep(bot_state_t *bs, int pick);
