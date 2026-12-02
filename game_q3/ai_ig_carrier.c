@@ -311,7 +311,7 @@ int IG_HuntGoal(bot_state_t *bs, bot_goal_t *goal)
 	float now = FloatTime();
 
 	if (gametype != GT_CTF || !LibVarValue("ig_returns", "0") || BotCTFCarryingFlag(bs) || c < 0 || c >= MAX_CLIENTS) return 0;
-	if (bs->ltgtype != LTG_RETURNFLAG || !IG_OurFlagCarried(bs)) return 0;
+	if ((bs->ltgtype != LTG_RETURNFLAG && IG_Role(c) != IGR_MID) || !IG_OurFlagCarried(bs)) return 0;	/* (a midfielder hunts too) */
 	m = IG_Mem(c);
 	for (i = 0; i < m->enemies.num; i++) {
 		e = &m->enemies.entry[i];

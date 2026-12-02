@@ -53,6 +53,7 @@ static void IGS_TopGoal(bot_state_t *bs, char *out, int size)
 static const char *IGS_Task(bot_state_t *bs)
 {
 	if (BotCTFCarryingFlag(bs)) return "carry flag";
+	if (IG_Role(bs->client) == IGR_MID && IG_RolesOn()) return "midfield";
 	switch (bs->ltgtype) {
 	case LTG_TEAMHELP: return "help mate";
 	case LTG_TEAMACCOMPANY: return "escort";

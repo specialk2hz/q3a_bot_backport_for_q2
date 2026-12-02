@@ -841,6 +841,7 @@ int BotAI(int client, float thinktime) {
 	//get the area the bot is in
 	bs->areanum = BotPointAreaNum(bs->origin);
 	IG_MemSee(bs);	/* IG: B3, the players the bot sees, into its memory (ig_memsee) */
+	IG_RolesThink(bs);	/* IG: CTF roles by share (ig_roles) */
 	//the real AI
 	BotDeathmatchAI(bs, thinktime);
 	IG_BrainStatus(bs);	/* IG: ig_chasebrain, the status a chasing spectator sees */

@@ -88,6 +88,13 @@ const char *IG_HoldState(int client);
 int  IG_ReturnDropped(bot_state_t *bs, bot_goal_t *goal);	/* B5: ai_ig_carrier.c */
 int  IG_HuntGoal(bot_state_t *bs, bot_goal_t *goal);	/* B5: ai_ig_carrier.c */
 int  IG_SearchGoal(bot_state_t *bs, bot_goal_t *goal);	/* B5: ai_ig_carrier.c */
+/* CTF roles by share (ig_roles): ai_ig_roles.c */
+enum { IGR_NONE, IGR_DEFEND, IGR_MID, IGR_ATTACK };
+int  IG_RolesOn(void);
+int  IG_Role(int client);
+const char *IG_RoleName(int role);
+void IG_RolesThink(bot_state_t *bs);
+int  IG_MidGoal(bot_state_t *bs, bot_goal_t *goal);
 const char *IG_ReturnState(int client);	/* B5, for the chase line: ai_ig_carrier.c */	/* B3: the hold, for the chase line: ai_ig_carrier.c */
 void IG_ArmAttackDist(bot_state_t *bs, float *dist, float *range);
 int  IG_WeapKeep(bot_state_t *bs, int pick);
