@@ -21,7 +21,7 @@ of the License, or (at your option) any later version.
 enum { IGN_WEAPON, IGN_FIT, IGN_NUM };
 
 /* entry types of the enemies section: a player seen (what: its client number; value: the way it faced, yaw) */
-enum { IGS_NONE, IGS_ENEMY, IGS_MATE };
+enum { IGS_NONE, IGS_ENEMY, IGS_MATE, IGS_CARRIER };	/* IGS_CARRIER: an enemy seen carrying our flag (B5) */
 
 /* errand kinds: the arm-up proper, a top-up detour, the railgun trip */
 enum { IGE_NONE, IGE_REARM, IGE_TOPUP, IGE_RAIL };

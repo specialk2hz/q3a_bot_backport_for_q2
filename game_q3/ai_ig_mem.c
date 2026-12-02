@@ -145,6 +145,8 @@ void IG_MemSee(bot_state_t *bs)
 		if (!ent.valid || EntityIsDead(&ent)) continue;
 		if (BotEntityVisible(bs->entitynum, bs->eye, bs->viewangles, fov, i) <= 0) continue;
 		IG_MemNote(&m->enemies, c, i, BotSameTeam(bs, i) ? IGS_MATE : IGS_ENEMY, ent.origin, now + life, ent.angles[YAW]);
+		if (!BotSameTeam(bs, i) && (ent.powerups & (BotTeam(bs) == TEAM_RED ? (1 << PW_REDFLAG) : (1 << PW_BLUEFLAG))))
+			IG_MemNote(&m->enemies, c, i, IGS_CARRIER, ent.origin, now + life, ent.angles[YAW]);	/* carrier last seen (B5) */
 	}
 	if (LibVarValue("ig_seelog", "0") && (now - logged[c] >= 2 || now < logged[c])) {
 		logged[c] = now;

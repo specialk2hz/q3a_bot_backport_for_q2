@@ -40,6 +40,8 @@ void IG_GapJumpsAtLoad(void);	/* IG-46, be_ig_jump.c */
 void IG_ShaftDropsAtLoad(void);	/* lift shafts, be_ig_jump.c */
 void IG_WaterJumpsAtLoad(void);	/* water jumps that go down, taken out: be_ig_jump.c */
 int IG_AASNumAreas(void);	/* the area count: be_ig_jump.c */
+struct bot_goal_s;
+int IG_DroppedItemGoal(const char *classname, struct bot_goal_s *goal);	/* a dropped item (a flag) as a goal: be_ai_goal.c */
 int IG_AASStandPoint(int areanum, vec3_t point);	/* a standing point in an area, or 0: be_ig_jump.c */
 int IG_ShaftHookBlocked(int reachnum, const vec3_t origin, int client);
 int IG_IsShaftHook(int reachnum);

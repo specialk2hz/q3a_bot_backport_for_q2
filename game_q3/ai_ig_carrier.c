@@ -275,3 +275,63 @@ const char *IG_HoldState(int client)
 	if (igh[client].mode == IGH_HOLD) return "hold";
 	return igh[client].item ? "standoff, re-arm" : "standoff, roam";
 }
+
+/* Returning our flag (B5 of the CTF Bot Ideas doc; libvar ig_returns; the stance table: "return our flag (dropped,
+ * close): go, armed or not" and "our flag taken (hunt the carrier): engage; unarmed: re-arm first").
+ *  - Dropped (IG_ReturnDropped, before the arm-up): our flag lying within ig_returnclose (5) s of route -- a free bot
+ *    (not carrying their flag) goes to touch it, armed or not. Stock bots only took it as a nearby item.
+ *  - The hunt (IG_HuntGoal, after the arm-up): an enemy carries our flag and the bot's task is to return it -- it makes
+ *    for where it last saw that carrier (its memory's IGS_CARRIER, ig_huntseen 10 s); stock went to their stand. */
+static int IG_OurFlagCarried(bot_state_t *bs)
+{
+	return (BotTeam(bs) == TEAM_RED ? bs->redflagstatus : bs->blueflagstatus) != 0 && !IG_OurFlagDropped(bs);
+}
+
+static int igr_state[MAX_CLIENTS];	/* for the chase line: 1 dropped flag, 2 hunting the carrier */
+
+int IG_ReturnDropped(bot_state_t *bs, bot_goal_t *goal)
+{
+	int c = bs->client, tt;
+
+	if (c >= 0 && c < MAX_CLIENTS) igr_state[c] = 0;
+	if (gametype != GT_CTF || !LibVarValue("ig_returns", "0") || BotCTFCarryingFlag(bs)) return 0;
+	if ((BotTeam(bs) == TEAM_RED ? bs->redflagstatus : bs->blueflagstatus) == 0) return 0;
+	if (!IG_DroppedItemGoal(BotTeam(bs) == TEAM_RED ? "item_flag_team1" : "item_flag_team2", goal)) return 0;
+	tt = trap_AAS_AreaTravelTimeToGoalArea(bs->areanum, bs->origin, goal->areanum, bs->tfl);
+	if (tt <= 0 || tt > LibVarValue("ig_returnclose", "5") * 100) return 0;
+	if (c >= 0 && c < MAX_CLIENTS) igr_state[c] = 1;
+	return 1;
+}
+
+int IG_HuntGoal(bot_state_t *bs, bot_goal_t *goal)
+{
+	igmem_t *m;
+	igm_entry_t *e, *best = NULL;
+	int i, c = bs->client, area;
+	float now = FloatTime();
+
+	if (gametype != GT_CTF || !LibVarValue("ig_returns", "0") || BotCTFCarryingFlag(bs) || c < 0 || c >= MAX_CLIENTS) return 0;
+	if (bs->ltgtype != LTG_RETURNFLAG || !IG_OurFlagCarried(bs)) return 0;
+	m = IG_Mem(c);
+	for (i = 0; i < m->enemies.num; i++) {
+		e = &m->enemies.entry[i];
+		if (e->type == IGS_CARRIER && now - e->when <= LibVarValue("ig_huntseen", "10") && (!best || e->when > best->when)) best = e;
+	}
+	if (!best) return 0;
+	area = BotPointAreaNum(best->where);
+	if (area <= 0) return 0;
+	memset(goal, 0, sizeof(*goal));
+	VectorCopy(best->where, goal->origin);
+	goal->areanum = area;
+	VectorSet(goal->mins, -8, -8, -8);
+	VectorSet(goal->maxs, 8, 8, 8);
+	igr_state[c] = 2;
+	return 1;
+}
+
+/* for the chase line */
+const char *IG_ReturnState(int client)
+{
+	if (client < 0 || client >= MAX_CLIENTS) return NULL;
+	return igr_state[client] == 1 ? "return: dropped flag" : igr_state[client] == 2 ? "hunt: carrier last seen" : NULL;
+}

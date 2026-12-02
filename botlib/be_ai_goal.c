@@ -2028,3 +2028,31 @@ void BotShutdownGoalAI(void)
 		} //end if
 	} //end for
 } //end of the function BotShutdownGoalAI
+
+/* IG (B5, game_q3/ai_ig_carrier.c): a dropped item of this class -- a flag lying where its carrier died -- as a goal */
+int IG_DroppedItemGoal(const char *classname, struct bot_goal_s *goal)
+{
+	levelitem_t *li;
+	aas_entityinfo_t ent;
+	iteminfo_t *ii;
+
+	if (!itemconfig) return 0;
+	for (li = levelitems; li; li = li->next) {
+		if (li->timeout <= 0 || li->entitynum <= 0 || li->goalareanum <= 0) continue;	/* (only dropped items time out) */
+		ii = &itemconfig->iteminfo[li->iteminfo];
+		if (Q_stricmp(ii->classname, classname)) continue;
+		AAS_EntityInfo(li->entitynum, &ent);
+		if (!ent.valid) continue;
+		memset(goal, 0, sizeof(*goal));
+		VectorCopy(li->goalorigin, goal->origin);
+		goal->areanum = li->goalareanum;
+		VectorCopy(ii->mins, goal->mins);
+		VectorCopy(ii->maxs, goal->maxs);
+		goal->entitynum = li->entitynum;
+		goal->number = li->number;
+		goal->flags = GFL_ITEM | GFL_DROPPED;
+		goal->iteminfo = li->iteminfo;
+		return 1;
+	}
+	return 0;
+}
