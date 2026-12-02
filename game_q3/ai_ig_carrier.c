@@ -314,7 +314,7 @@ const char *IG_HoldState(int client)
  *    (not carrying their flag) goes to touch it, armed or not. Stock bots only took it as a nearby item.
  *  - The hunt (IG_HuntGoal, after the arm-up): an enemy carries our flag and the bot's task is to return it -- it makes
  *    for where it last saw that carrier (its memory's IGS_CARRIER, ig_huntseen 10 s); stock went to their stand. */
-static int IG_OurFlagCarried(bot_state_t *bs)
+int IG_OurFlagCarried(bot_state_t *bs)
 {
 	return (BotTeam(bs) == TEAM_RED ? bs->redflagstatus : bs->blueflagstatus) != 0 && !IG_OurFlagDropped(bs);
 }
@@ -377,7 +377,7 @@ int IG_SearchGoal(bot_state_t *bs, bot_goal_t *goal)
 	float now = FloatTime(), score, bestscore = 0;
 
 	if (gametype != GT_CTF || !LibVarValue("ig_returns", "0") || BotCTFCarryingFlag(bs) || c < 0 || c >= MAX_CLIENTS) return 0;
-	if (bs->ltgtype != LTG_RETURNFLAG || !IG_OurFlagCarried(bs)) { igs[c].spot = -1; return 0; }
+	if (!((bs->ltgtype == LTG_RETURNFLAG || IG_Job(c) == IGJ_CUTOFF) && IG_OurFlagCarried(bs)) && IG_Job(c) != IGJ_WAIT) { igs[c].spot = -1; return 0; }	/* (ig_rolejobs: a cut-off with no intercept searches; an attacker waits there) */
 	t = BotTeam(bs) == TEAM_RED ? 1 : 0;	/* their team's index */
 	own = t == 0 ? &ctf_redflag : &ctf_blueflag;	/* (their stand, as the hold's spots are built from a team's own) */
 	their = t == 0 ? &ctf_blueflag : &ctf_redflag;
@@ -410,7 +410,7 @@ int IG_SearchGoal(bot_state_t *bs, bot_goal_t *goal)
 	goal->areanum = igh_base[t].area[igs[c].spot];
 	VectorSet(goal->mins, -8, -8, -8);
 	VectorSet(goal->maxs, 8, 8, 8);
-	igr_state[c] = 3;
+	igr_state[c] = IG_Job(c) == IGJ_WAIT ? 4 : 3;
 	return 1;
 }
 
@@ -419,5 +419,5 @@ const char *IG_ReturnState(int client)
 {
 	if (client < 0 || client >= MAX_CLIENTS) return NULL;
 	return igr_state[client] == 1 ? "return: dropped flag" : igr_state[client] == 2 ? "hunt: carrier last seen" :
-		igr_state[client] == 3 ? "search: their base" : NULL;
+		igr_state[client] == 3 ? "search: their base" : igr_state[client] == 4 ? "wait: their base" : NULL;
 }

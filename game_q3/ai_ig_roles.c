@@ -98,17 +98,113 @@ static void IG_RolesAssign(void)
 	}
 }
 
+/* Role jobs (libvar ig_rolejobs, off; Billy, 2026-12-02: too few bots went for our flag -- in a standoff at 5 a side
+ * it was our carrier, the defender, the midfielder, about one escort and one returner). Billy's plan: the defender
+ * and our carrier hold our base on their own; the midfielder escorts our carrier home and, if our flag is taken,
+ * cuts the enemy carrier off; the attackers go after our flag. By the flags' state:
+ *   their flag home, ours taken (their carrier runs to score): attackers keep going for their flag (taking it
+ *     blocks the capture, and their base is where the carrier is running); the midfielder cuts the carrier off;
+ *     (ig_rolechase 1, for the bench: the attackers turn back to return instead);
+ *   standoff (each team holds the other's flag): attackers and midfielders return (hunt, search); with 2+
+ *     midfielders, the one nearest our carrier escorts it while it is not yet in our base;
+ *   our flag home, our carrier running home: the midfielder escorts it until it is in our base (the defender takes
+ *     over there); the attackers wait in their base, where our flag would be taken to (ig_rolewait 1, 0 = stock
+ *     escort);
+ *   our flag dropped: as before (a dropped flag close by is touched by anyone, B5).
+ * The defender is unchanged: it defends our base (our carrier holds there in a standoff). */
+static int igjob[MAX_CLIENTS];
+static int igflag_prev[2];
+static float igflag_taken[2];
+
+int IG_Job(int client)
+{
+	return client >= 0 && client < MAX_CLIENTS ? igjob[client] : IGJ_NONE;
+}
+
+/* ig_jobsteam 1 or 2: one team only (red, blue), for head-to-head benches */
+static int IG_TeamOnly(bot_state_t *bs, const char *var)
+{
+	int only = (int) LibVarValue(var, "0");
+
+	return !only || (only == 1) == (BotTeam(bs) == TEAM_RED);
+}
+
+static int IG_JobsOn(bot_state_t *bs)
+{
+	return IG_RolesOn() && LibVarValue("ig_rolejobs", "0") && IG_TeamOnly(bs, "ig_jobsteam");
+}
+
+static void IG_SetTask(bot_state_t *bs, int ltg, float time)
+{
+	float now = FloatTime();
+
+	if (bs->ltgtype != ltg) {
+		bs->ltgtype = ltg;
+		bs->teamgoal_time = now + time;
+		bs->ordered = true;
+		bs->decisionmaker = bs->client;
+	}
+	bs->owndecision_time = now + 5;	/* (the stock CTF choices -- escort, return -- wait) */
+}
+
+/* the job for this think; -1: leave the stock choice */
+static int IG_ChooseJob(bot_state_t *bs, int carrier, int ourflag, int theirflag)
+{
+	int c = bs->client, i, near = -1, mids = 0;
+	float d, best = 0;
+	aas_entityinfo_t ent;
+
+	if (igrole[c] == IGR_ATTACK) {
+		if (IG_OurFlagCarried(bs) && (theirflag || (LibVarValue("ig_rolechase", "0") && IG_TeamOnly(bs, "ig_chaseteam")))) return IGJ_RETURN;
+		if (!ourflag && theirflag && carrier >= 0 && LibVarValue("ig_rolewait", "1")) return IGJ_WAIT;
+		return -1;
+	}
+	if (igrole[c] != IGR_MID) return -1;
+	if (IG_OurFlagCarried(bs)) {
+		if (!theirflag) return IGJ_CUTOFF;
+		/* standoff: return; with 2+ midfielders, the nearest to our carrier still out escorts it */
+		if (carrier >= 0) {
+			BotEntityInfo(carrier, &ent);
+			if (!IG_InOurBase(bs, ent.origin)) {
+				for (i = 0; i < maxclients && i < MAX_CLIENTS; i++) {
+					if (!botstates[i] || !botstates[i]->inuse || igrole[i] != IGR_MID || BotIsDead(botstates[i]) ||
+						BotTeam(botstates[i]) != BotTeam(bs)) continue;
+					mids++;
+					d = Distance(botstates[i]->origin, ent.origin);
+					if (near < 0 || d < best) { near = i; best = d; }
+				}
+				if (mids >= 2 && near == c) return IGJ_ESCORT;
+			}
+		}
+		return IGJ_RETURN;
+	}
+	if (!ourflag && theirflag && carrier >= 0) {
+		BotEntityInfo(carrier, &ent);
+		if (!IG_InOurBase(bs, ent.origin)) return IGJ_ESCORT;
+	}
+	return IGJ_NONE;
+}
+
 /* each think, before the AI: the role's standing task */
 void IG_RolesThink(bot_state_t *bs)
 {
-	int c = bs->client;
+	int c = bs->client, t, ourflag, theirflag, job;
 	float now = FloatTime();
 	bot_goal_t *own;
 
 	if (!IG_RolesOn() || c < 0 || c >= MAX_CLIENTS) return;
 	if (now - igrole_time >= 1 || now < igrole_time) { igrole_time = now; IG_RolesAssign(); }
+	t = BotTeam(bs) == TEAM_RED ? 0 : 1;
+	ourflag = t == 0 ? bs->redflagstatus : bs->blueflagstatus;
+	theirflag = t == 0 ? bs->blueflagstatus : bs->redflagstatus;
+	if (ourflag && !igflag_prev[t]) igflag_taken[t] = now;	/* (when our flag left its stand: the cut-off's guess) */
+	if (now < igflag_taken[t]) igflag_taken[t] = 0;	/* a new map's clock */
+	igflag_prev[t] = ourflag;
+	igjob[c] = IGJ_NONE;
 	if (BotIsDead(bs) || BotCTFCarryingFlag(bs)) return;
-	own = BotTeam(bs) == TEAM_RED ? &ctf_redflag : &ctf_blueflag;
+	own = t == 0 ? &ctf_redflag : &ctf_blueflag;
+	job = IG_JobsOn(bs) ? IG_ChooseJob(bs, BotTeamFlagCarrier(bs), ourflag, theirflag) : -1;
+	if (job >= 0) igjob[c] = job;
 	switch (igrole[c]) {
 	case IGR_DEFEND:
 		if (bs->ltgtype != LTG_DEFENDKEYAREA || bs->teamgoal.areanum != own->areanum) {
@@ -121,8 +217,9 @@ void IG_RolesThink(bot_state_t *bs)
 		}
 		break;
 	case IGR_ATTACK:
+		if (job == IGJ_RETURN || job == IGJ_WAIT) { IG_SetTask(bs, LTG_RETURNFLAG, CTF_RETURNFLAG_TIME); break; }
 		/* their flag home: get it; otherwise (our carrier has it) the stock choices -- escort, return */
-		if ((BotTeam(bs) == TEAM_RED ? bs->blueflagstatus : bs->redflagstatus) == 0 && bs->ltgtype != LTG_GETFLAG) {
+		if (theirflag == 0 && bs->ltgtype != LTG_GETFLAG) {
 			bs->ltgtype = LTG_GETFLAG;
 			bs->teamgoal_time = now + CTF_GETFLAG_TIME;
 			bs->ordered = true;
@@ -130,6 +227,12 @@ void IG_RolesThink(bot_state_t *bs)
 		}
 		break;
 	case IGR_MID:
+		if (job == IGJ_RETURN) { IG_SetTask(bs, LTG_RETURNFLAG, CTF_RETURNFLAG_TIME); break; }
+		if (job >= 0) {	/* its goals: IG_JobGoal, IG_HuntGoal, IG_MidGoal; no stock task */
+			bs->ltgtype = 0;
+			bs->owndecision_time = now + 5;
+			break;
+		}
 		if (bs->ltgtype == LTG_DEFENDKEYAREA || bs->ltgtype == LTG_GETFLAG) bs->ltgtype = 0;	/* (its goal: IG_MidGoal) */
 		break;
 	}
@@ -198,4 +301,110 @@ int IG_MidGoal(bot_state_t *bs, bot_goal_t *goal)
 	VectorSet(goal->mins, -8, -8, -8);
 	VectorSet(goal->maxs, 8, 8, 8);
 	return 1;
+}
+
+/* The midfielder's goals for its jobs (ig_rolejobs), after the arm-up (an unarmed midfielder re-arms first):
+ *  - escort: our carrier's position, so it runs with it (and fights what comes) until the carrier is in our base;
+ *  - cut-off: a spot on the enemy carrier's route to their stand that the midfielder reaches first. The carrier is
+ *    where the bot last saw it within ig_cutoffseen (15) s, else at our stand when our flag left it (that recently),
+ *    and runs its route at route speed since. A spot is on the route if going through it costs at most a quarter
+ *    more; of the spots the bot beats the carrier to (the middle's spots, then their stand), the one furthest from
+ *    their stand -- the earliest meeting. A new choice every ig_cutofftime (1) s. No such spot: the hunt, then the
+ *    search (B5). */
+static struct { int area; vec3_t p; float until; } igcut[MAX_CLIENTS];
+static int igjobgoal[MAX_CLIENTS];	/* for the chase line: the job whose goal was taken */
+
+static void IG_PointGoal(bot_goal_t *goal, const vec3_t p, int area)
+{
+	memset(goal, 0, sizeof(*goal));
+	VectorCopy(p, goal->origin);
+	goal->areanum = area;
+	VectorSet(goal->mins, -8, -8, -8);
+	VectorSet(goal->maxs, 8, 8, 8);
+}
+
+static int IG_CutOffSpot(bot_state_t *bs, vec3_t out, int *outarea)
+{
+	igmem_t *m;
+	igm_entry_t *e, *seen = NULL;
+	bot_goal_t *own, *their;
+	vec3_t p;
+	int i, c = bs->client, t, parea, cf, cr, cx, me, best = -1, bestcx = 0, bestme = 0, n;
+	float now = FloatTime(), age, window = LibVarValue("ig_cutoffseen", "15");
+
+	if (bs->areanum <= 0) return 0;
+	t = BotTeam(bs) == TEAM_RED ? 0 : 1;
+	own = t == 0 ? &ctf_redflag : &ctf_blueflag;
+	their = t == 0 ? &ctf_blueflag : &ctf_redflag;
+	if (!own->areanum || !their->areanum) return 0;
+	m = IG_Mem(c);
+	for (i = 0; i < m->enemies.num; i++) {
+		e = &m->enemies.entry[i];
+		if (e->type == IGS_CARRIER && now - e->when <= window && (!seen || e->when > seen->when)) seen = e;
+	}
+	if (seen && (parea = BotPointAreaNum(seen->where)) > 0) { VectorCopy(seen->where, p); age = now - seen->when; }
+	else if (igflag_taken[t] > 0 && now - igflag_taken[t] <= window) { VectorCopy(own->origin, p); parea = own->areanum; age = now - igflag_taken[t]; }
+	else return 0;
+	cf = trap_AAS_AreaTravelTimeToGoalArea(parea, p, their->areanum, TFL_DEFAULT);
+	if (cf <= 0) return 0;
+	if (igmid.builtfor != ctf_redflag.areanum * 65536 + IG_AASNumAreas()) IG_MidSpots();
+	n = igmid.n;
+	for (i = 0; i <= n; i++) {	/* the middle's spots, then their stand */
+		int area = i < n ? igmid.area[i] : their->areanum;
+		float *sp = i < n ? igmid.p[i] : their->origin;
+
+		cr = trap_AAS_AreaTravelTimeToGoalArea(parea, p, area, TFL_DEFAULT);
+		cx = i < n ? trap_AAS_AreaTravelTimeToGoalArea(area, sp, their->areanum, TFL_DEFAULT) : 0;
+		if (cr <= 0 || cx < 0 || (i < n && cx == 0)) continue;
+		if (cr + cx > cf * 1.25 + 100) continue;	/* off its route */
+		me = trap_AAS_AreaTravelTimeToGoalArea(bs->areanum, bs->origin, area, bs->tfl);
+		if (me <= 0 || me > cr - age * 100 + LibVarValue("ig_cutoffslack", "50")) continue;	/* it gets there first */
+		if (best < 0 || cx > bestcx || (cx == bestcx && me < bestme)) { best = i; bestcx = cx; bestme = me; }
+	}
+	if (best < 0) return 0;
+	VectorCopy(best < n ? igmid.p[best] : their->origin, out);
+	*outarea = best < n ? igmid.area[best] : their->areanum;
+	return 1;
+}
+
+int IG_JobGoal(bot_state_t *bs, bot_goal_t *goal)
+{
+	int c = bs->client, area;
+	float now = FloatTime();
+	aas_entityinfo_t ent;
+
+	if (c < 0 || c >= MAX_CLIENTS) return 0;
+	igjobgoal[c] = IGJ_NONE;
+	if (!IG_JobsOn(bs) || BotCTFCarryingFlag(bs)) return 0;
+	if (igjob[c] == IGJ_ESCORT) {
+		int carrier = BotTeamFlagCarrier(bs);
+
+		if (carrier < 0) return 0;
+		BotEntityInfo(carrier, &ent);
+		area = BotPointAreaNum(ent.origin);
+		if (area <= 0 && botstates[carrier] && botstates[carrier]->inuse) area = botstates[carrier]->areanum;	/* (airborne: its last area) */
+		if (area <= 0) return 0;
+		IG_PointGoal(goal, ent.origin, area);
+		igjobgoal[c] = IGJ_ESCORT;
+		return 1;
+	}
+	if (igjob[c] == IGJ_CUTOFF) {
+		if (now < igcut[c].until - 60) igcut[c].until = 0;	/* a new map's clock */
+		if (now > igcut[c].until) {
+			igcut[c].until = now + LibVarValue("ig_cutofftime", "1");
+			if (!IG_CutOffSpot(bs, igcut[c].p, &igcut[c].area)) igcut[c].area = 0;
+		}
+		if (!igcut[c].area) return 0;
+		IG_PointGoal(goal, igcut[c].p, igcut[c].area);
+		igjobgoal[c] = IGJ_CUTOFF;
+		return 1;
+	}
+	return 0;
+}
+
+/* for the chase line */
+const char *IG_JobState(int client)
+{
+	if (client < 0 || client >= MAX_CLIENTS) return NULL;
+	return igjobgoal[client] == IGJ_ESCORT ? "escort: our carrier" : igjobgoal[client] == IGJ_CUTOFF ? "cut off: their carrier" : NULL;
 }

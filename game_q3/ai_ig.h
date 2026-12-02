@@ -95,6 +95,12 @@ int  IG_Role(int client);
 const char *IG_RoleName(int role);
 void IG_RolesThink(bot_state_t *bs);
 int  IG_MidGoal(bot_state_t *bs, bot_goal_t *goal);
+/* role jobs (ig_rolejobs): ai_ig_roles.c */
+enum { IGJ_NONE, IGJ_ESCORT, IGJ_CUTOFF, IGJ_RETURN, IGJ_WAIT };
+int  IG_Job(int client);
+int  IG_JobGoal(bot_state_t *bs, bot_goal_t *goal);
+const char *IG_JobState(int client);
+int  IG_OurFlagCarried(bot_state_t *bs);	/* an enemy carries our flag: ai_ig_carrier.c */
 const char *IG_ReturnState(int client);	/* B5, for the chase line: ai_ig_carrier.c */	/* B3: the hold, for the chase line: ai_ig_carrier.c */
 void IG_ArmAttackDist(bot_state_t *bs, float *dist, float *range);
 int  IG_WeapKeep(bot_state_t *bs, int pick);
