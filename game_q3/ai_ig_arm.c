@@ -63,6 +63,9 @@ int BotGetItemLongTermGoal(bot_state_t *bs, int tfl, bot_goal_t *goal);
 #define MEM(c)		IG_Mem(c)
 #define ERR(c)		(IG_Mem(c)->errand[0])	/* the errand under way, or the last one */
 #define ONERRAND(c)	(IG_Mem(c)->nerrands > 0)
+static void IG_ArmErrLog(bot_state_t *bs, const char *kind, const char *why, float since);
+void IG_ArmSpellLog(bot_state_t *bs, const char *why);
+static float igel_itemstart[MAX_CLIENTS];
 
 int IG_ArmOn(void)
 {
@@ -351,6 +354,8 @@ void IG_ArmRespawn(bot_state_t *bs)
 	int c = bs->client;
 
 	if (c < 0 || c >= MAX_CLIENTS) return;
+	if (ONERRAND(c) && ERR(c).kind != IGE_RAIL) IG_ArmErrLog(bs, ERR(c).kind == IGE_REARM ? "rearm" : "topup", "death", ERR(c).kind == IGE_REARM ? igel_itemstart[c] : ERR(c).since);
+	IG_ArmSpellLog(bs, "death");
 	IG_MemNewLife(c);
 }
 
@@ -363,6 +368,61 @@ static void IG_ArmGoalLog(bot_state_t *bs, const char *kind)
 	if (!LibVarValue("ig_armgoallog", "0") || !ERR(bs->client).goal.number) return;
 	trap_BotGoalName(ERR(bs->client).goal.number, name, sizeof(name));
 	BotAI_Print(PRT_MESSAGE, "igarmgoal %d team %d %s item %d %s\n", bs->client, BotTeam(bs), kind, ERR(bs->client).goal.number, name);
+}
+
+/* libvar ig_armerrlog 1 (diagnostic, 2026-12-03: bots spent ~70% of their time on arm-up errands): each errand
+ * item's end -- `igerr <c> <kind> <item> <touched|deadline|need> after <s> arrived <s before the end, -1 never>
+ * present <item entity seen this frame> dist <units> hp <h> ar <a> armed <0|1>`; and each re-arm spell's end --
+ * `igspell <c> <armed|max|death> after <s> items <n>` */
+static float igel_arrive[MAX_CLIENTS], igel_start[MAX_CLIENTS];
+static int igel_tt0[MAX_CLIENTS], igel_node[MAX_CLIENTS][3];
+
+/* each think (from IG_MemSee): where an errand's time goes -- fighting, retreating, or on its way */
+void IG_ArmErrThink(bot_state_t *bs)
+{
+	int c = bs->client;
+
+	if (c < 0 || c >= MAX_CLIENTS || !ONERRAND(c) || !LibVarValue("ig_armerrlog", "0")) return;
+	if (bs->ainode == AINode_Battle_Fight || bs->ainode == AINode_Battle_Chase) igel_node[c][0]++;
+	else if (bs->ainode == AINode_Battle_Retreat || bs->ainode == AINode_Battle_NBG) igel_node[c][1]++;
+	else igel_node[c][2]++;
+}
+static int igel_items[MAX_CLIENTS];
+
+static void IG_ArmErrLog(bot_state_t *bs, const char *kind, const char *why, float since)
+{
+	char name[48];
+	aas_entityinfo_t ent;
+	int c = bs->client;
+	float now = FloatTime();
+	bot_goal_t *g = &ERR(c).goal;
+
+	if (!LibVarValue("ig_armerrlog", "0") || !g->number) return;
+	trap_BotGoalName(g->number, name, sizeof(name));
+	BotEntityInfo(g->entitynum, &ent);
+	BotAI_Print(PRT_MESSAGE, "igerr %d %s \"%s\" %s after %.1f arrived %.1f present %d dist %.0f hp %d ar %d armed %d tt0 %d tt1 %d fight %d retreat %d seek %d\n", c, kind, name, why,
+		now - since, igel_arrive[c] > 0 ? now - igel_arrive[c] : -1.0f, ent.valid, Distance(bs->origin, g->origin),
+		INV(INVENTORY_HEALTH), INV(INVENTORY_ARMOR), IG_ArmArmed(bs), igel_tt0[c],
+		bs->areanum > 0 ? trap_AAS_AreaTravelTimeToGoalArea(bs->areanum, bs->origin, g->areanum, bs->tfl) : -1, igel_node[c][0], igel_node[c][1], igel_node[c][2]);
+	memset(igel_node[c], 0, sizeof(igel_node[c]));
+	igel_arrive[c] = 0;
+}
+
+static void IG_ArmErrNear(bot_state_t *bs)
+{
+	int c = bs->client;
+
+	if (!igel_arrive[c] && Distance(bs->origin, ERR(c).goal.origin) < 100) igel_arrive[c] = FloatTime();
+}
+
+void IG_ArmSpellLog(bot_state_t *bs, const char *why)
+{
+	int c = bs->client;
+
+	if (c < 0 || c >= MAX_CLIENTS || !igel_start[c]) return;
+	if (LibVarValue("ig_armerrlog", "0"))
+		BotAI_Print(PRT_MESSAGE, "igspell %d %s after %.1f items %d\n", c, why, FloatTime() - igel_start[c], igel_items[c]);
+	igel_start[c] = 0;
 }
 
 /* B2: on an arm-up or top-up trip? Its nearby-item detours stay within ig_armnbgrange (100; BotNearbyGoal):
@@ -475,6 +535,8 @@ int IG_ArmUpWanted(bot_state_t *bs)
 			}
 			ERR(c).since = now;
 			ERR(c).deadline = now + (railitem ? 25 : 15);
+			memset(igel_node[c], 0, sizeof(igel_node[c])); igel_arrive[c] = 0;
+			igel_tt0[c] = bs->areanum > 0 ? trap_AAS_AreaTravelTimeToGoalArea(bs->areanum, bs->origin, ERR(c).goal.areanum, bs->tfl) : -1;
 			return 1;
 		}
 		if (now < MEM(c)->cool) return 0;
@@ -482,9 +544,12 @@ int IG_ArmUpWanted(bot_state_t *bs)
 		ERR(c).kind = IGE_REARM;
 		ERR(c).since = now;
 		ERR(c).fresh = 1;
+		igel_start[c] = now; igel_items[c] = 0; igel_arrive[c] = 0;
 		return 1;
 	}
 	if (!need || now - ERR(c).since > LibVarValue("ig_armmax", "30")) {
+		if (ERR(c).goal.number) IG_ArmErrLog(bs, "rearm", need ? "max" : "need", igel_itemstart[c]);
+		IG_ArmSpellLog(bs, need ? "max" : "armed");
 		MEM(c)->nerrands = 0;
 		MEM(c)->nextlook = 0;	/* armed: look for the railgun at once, still at base (the 4 s look came too late) */
 		if (need) MEM(c)->cool = now + LibVarValue("ig_armcool", "15");
@@ -529,7 +594,8 @@ int IG_ArmUpGoal(bot_state_t *bs, int tfl, bot_goal_t *goal)
 		/* done when touched, not when BotReachedGoal says so: that also ends a goal whose spot is in view
 		 * with the item not seen, which ended railgun trips at the bottom of q2ctf1's lift shaft, looking up
 		 * the corridor to the rail room -- 16 of 19 trips came back without it (2026-11-30) */
-		if (!trap_BotTouchingGoal(bs->origin, &ERR(c).goal) && ERR(c).deadline >= now) return IG_ArmResume(bs, goal);
+		if (!trap_BotTouchingGoal(bs->origin, &ERR(c).goal) && ERR(c).deadline >= now) { IG_ArmErrNear(bs); return IG_ArmResume(bs, goal); }
+		IG_ArmErrLog(bs, "topup", ERR(c).deadline < now ? "deadline" : "touched", ERR(c).since);
 		ERR(c).got = 1;
 		trap_BotEmptyGoalStack(bs->gs);
 		bs->ltg_time = 0;
@@ -537,6 +603,7 @@ int IG_ArmUpGoal(bot_state_t *bs, int tfl, bot_goal_t *goal)
 	}
 	/* the arm-up proper: its item till touched (BotReachedGoal's spot-in-view ended these early too) or 10 s */
 	if (ERR(c).fresh || !ERR(c).goal.number || trap_BotTouchingGoal(bs->origin, &ERR(c).goal) || ERR(c).deadline < now) {
+		if (!ERR(c).fresh && ERR(c).goal.number) IG_ArmErrLog(bs, "rearm", ERR(c).deadline < now ? "deadline" : "touched", igel_itemstart[c]);
 		ERR(c).fresh = 0;
 		trap_BotEmptyGoalStack(bs->gs);
 		/* at its base, the rocket launcher there first (weapons stay: every spawn's); a mate already on its way
@@ -544,13 +611,20 @@ int IG_ArmUpGoal(bot_state_t *bs, int tfl, bot_goal_t *goal)
 		 * 2026-12-01: the team's two power weapons split -- bots passed over for the launcher took the chaingun
 		 * or armour, almost never the railgun) */
 		int railpick = 0;
+		/* only items within reach (libvar ig_armreach, s of route; 0 = any): 2026-12-03, 43% of arm-up time went
+		 * on trips that ran out their 10 s, half of them to items over 10 s away when chosen. The railgun keeps its
+		 * own limit (the navigation prices its lift 39 s; a bot runs it in 7) */
+		int only = (int) LibVarValue("ig_armreachteam", "0");	/* 1 red, 2 blue only: head-to-head benches */
+		int reach = !only || (only == 1) == (BotTeam(bs) == TEAM_RED) ? (int) (LibVarValue("ig_armreach", "0") * 100) : 0;
 
 		igarm_claimhit = 0;
-		if (IG_ArmChooseC(bs->gs, bs->origin, tfl, IG_ArmWantRL, bs, 0, LibVarValue("ig_armrldist", "800")) ||
+		if (IG_ArmChooseC(bs->gs, bs->origin, tfl, IG_ArmWantRL, bs, reach, LibVarValue("ig_armrldist", "800")) ||
 			(igarm_claimhit && LibVarValue("ig_armclaimrail", "1") &&
 			 (railpick = IG_ArmChooseC(bs->gs, bs->origin, tfl, IG_ArmWantRail, bs, 0, LibVarValue("ig_armraildist", "1200")))) ||
-			IG_ArmChooseC(bs->gs, bs->origin, tfl, IG_ArmWant, bs, 0, 0)) {
+			IG_ArmChooseC(bs->gs, bs->origin, tfl, IG_ArmWant, bs, reach, 0)) {
 			ERR(c).deadline = now + (railpick ? 25 : 10);	/* (the railgun's trip down the lift, as IGE_RAIL's) */
+			igel_itemstart[c] = now; igel_items[c]++; igel_arrive[c] = 0; memset(igel_node[c], 0, sizeof(igel_node[c]));
+			igel_tt0[c] = bs->areanum > 0 ? trap_AAS_AreaTravelTimeToGoalArea(bs->areanum, bs->origin, ERR(c).goal.areanum, tfl) : -1;
 			trap_BotGetTopGoal(bs->gs, &ERR(c).goal);
 			IG_ArmGoalLog(bs, "rearm");
 			*goal = ERR(c).goal;
@@ -558,8 +632,14 @@ int IG_ArmUpGoal(bot_state_t *bs, int tfl, bot_goal_t *goal)
 		}
 		ERR(c).goal.number = 0;
 		bs->ltg_time = 0;
+		if (reach > 0) {	/* nothing in reach: on with the task with what it has; a look again in ig_armreachwait (4) s */
+			IG_ArmSpellLog(bs, "none");
+			MEM(c)->nerrands = 0;
+			MEM(c)->cool = now + LibVarValue("ig_armreachwait", "4");
+		}
 		return BotGetItemLongTermGoal(bs, tfl, goal);
 	}
+	IG_ArmErrNear(bs);
 	return IG_ArmResume(bs, goal);
 }
 

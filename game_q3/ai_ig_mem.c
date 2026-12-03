@@ -123,6 +123,7 @@ void IG_MemLog(int client)
  * way it faced. Kept ig_memseenlife (10) s. Own sightings only: what the bot itself saw, as a player would. It
  * changes nothing on its own; the carrier's stances read it (safe, overrun). libvar ig_seelog 1: a line a bot
  * every 2 s -- `igsee <client> <t> enemies <n> (<in our base>) mates <n> (<in our base>) last enemy <s ago>`. */
+void IG_ArmErrThink(bot_state_t *bs);
 void IG_MemSee(bot_state_t *bs)
 {
 	static float logged[MAX_CLIENTS];
@@ -131,7 +132,9 @@ void IG_MemSee(bot_state_t *bs)
 	int i, c = bs->client;
 	float now = FloatTime(), life, fov, last;
 
-	if (c < 0 || c >= MAX_CLIENTS || !LibVarValue("ig_memsee", "0")) return;
+	if (c < 0 || c >= MAX_CLIENTS) return;
+	IG_ArmErrThink(bs);	/* (diagnostic, ig_armerrlog: ai_ig_arm.c) */
+	if (!LibVarValue("ig_memsee", "0")) return;
 	m = IG_Mem(c);
 	for (i = 0; i < m->enemies.num; i++)	/* a new map's clock: what was seen before it is gone */
 		if (m->enemies.entry[i].when > now) { m->enemies.num = 0; break; }
