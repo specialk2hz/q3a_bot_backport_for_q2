@@ -25,6 +25,8 @@ of the License, or (at your option) any later version.
 #include "ai_ig.h"
 #include "ai_ig_mem.h"
 #include "../botlib/be_ig_hook.h"
+#include "ai_dmnet.h"
+#include "inv.h"
 
 extern bot_state_t *botstates[MAX_CLIENTS];
 
@@ -201,6 +203,20 @@ void IG_RolesThink(bot_state_t *bs)
 	if (now < igflag_taken[t]) igflag_taken[t] = 0;	/* a new map's clock */
 	igflag_prev[t] = ourflag;
 	igjob[c] = IGJ_NONE;
+	if (igrole[c] == IGR_DEFEND && LibVarValue("ig_deflog", "0")) {	/* diagnostic: where the defender is, each second */
+		static float deflogged[MAX_CLIENTS];
+		char doing[64];
+
+		if (now - deflogged[c] >= 1 || now < deflogged[c]) {
+			deflogged[c] = now;
+			doing[0] = 0;
+			if (!IG_ArmStatus(bs, doing, sizeof(doing))) Q_strncpyz(doing, "-", sizeof(doing));
+			BotAI_Print(PRT_MESSAGE, "igdef %d %.1f dist %.0f node %s ltg %d armed %d hp %d ar %d doing %s\n", c, now, Distance(bs->origin, (t == 0 ? &ctf_redflag : &ctf_blueflag)->origin),
+				BotIsDead(bs) ? "dead" : bs->ainode == AINode_Battle_Fight ? "fight" : bs->ainode == AINode_Battle_Chase ? "chase" : bs->ainode == AINode_Battle_Retreat ? "retreat" :
+				bs->ainode == AINode_Battle_NBG ? "fight-item" : bs->ainode == AINode_Seek_NBG ? "nearby" : bs->ainode == AINode_Seek_LTG ? "seek" : "other",
+				bs->ltgtype, IG_ArmArmed(bs), bs->inventory[INVENTORY_HEALTH], bs->inventory[INVENTORY_ARMOR], doing);
+		}
+	}
 	if (BotIsDead(bs) || BotCTFCarryingFlag(bs)) return;
 	own = t == 0 ? &ctf_redflag : &ctf_blueflag;
 	job = IG_JobsOn(bs) ? IG_ChooseJob(bs, BotTeamFlagCarrier(bs), ourflag, theirflag) : -1;

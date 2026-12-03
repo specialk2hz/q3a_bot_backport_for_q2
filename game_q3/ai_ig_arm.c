@@ -616,6 +616,11 @@ int IG_ArmUpGoal(bot_state_t *bs, int tfl, bot_goal_t *goal)
 		 * own limit (the navigation prices its lift 39 s; a bot runs it in 7) */
 		int only = (int) LibVarValue("ig_armreachteam", "0");	/* 1 red, 2 blue only: head-to-head benches */
 		int reach = !only || (only == 1) == (BotTeam(bs) == TEAM_RED) ? (int) (LibVarValue("ig_armreach", "0") * 100) : 0;
+		/* a defender re-arms anywhere in our base (its items are our base's only, ig_armdefendbase), however far
+		 * by route (libvar ig_armreachdefend, 1; Billy, 2026-12-03: keep the defender re-arming around the base --
+		 * with the limit alone it gave up, stayed unarmed and retreated out of the base) */
+		if (bs->ltgtype == LTG_DEFENDKEYAREA && LibVarValue("ig_armdefendbase", "1") && LibVarValue("ig_armreachdefend", "1") &&
+			(!(only = (int) LibVarValue("ig_reachdefteam", "0")) || (only == 1) == (BotTeam(bs) == TEAM_RED))) reach = 0;
 
 		igarm_claimhit = 0;
 		if (IG_ArmChooseC(bs->gs, bs->origin, tfl, IG_ArmWantRL, bs, reach, LibVarValue("ig_armrldist", "800")) ||
