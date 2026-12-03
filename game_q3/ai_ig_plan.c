@@ -99,6 +99,7 @@ typedef struct {
 	vec3_t		anchors[PLAN_MAXANCH];
 	vec3_t		anchorview[PLAN_MAXANCH];	/* pitch, yaw from the eye now */
 	int			anchorclass[PLAN_MAXANCH];	/* IGA_SLING, IGA_UP, IGA_SIDE */
+	int			anchorline[PLAN_MAXANCH];	/* (ig_plandebug 2: the source line that tried it) */
 	int			anchorlip[PLAN_MAXANCH];	/* IG-47: a lip anchor short of a momentum jump's edge */
 	float		anchornz[PLAN_MAXANCH];		/* the surface's normal z: > 0.7 floor */
 	bot_goal_t	*goal;
@@ -131,7 +132,7 @@ typedef struct {
 
 static struct {
 	int		active;			/* something of ours under way: a hop, a sling, our hook */
-	int		kind, anchorset;
+	int		kind, anchorset, anchorline;
 	vec3_t	anchor, flickview;
 	float	flicktime;
 	int		hookout;		/* we fired the hook that is out */
@@ -992,7 +993,7 @@ static void IGX_Simulate(igx_t *x, igopt_t *o)
 enum { IGA_SLING, IGA_UP, IGA_SIDE, IGA_PADTOP, IGA_CLIMB, IGA_ROUTE, IGA_FAR, IGA_TURN };
 static const char *iga_names[] = { "sling", "up", "side", "padtop", "climb", "route", "far", "turn" };
 
-static void IGX_AnchorTry(igx_t *x, float pitch, float yaw, float mind, int cls)
+static void IGX_AnchorTry2(int line, igx_t *x, float pitch, float yaw, float mind, int cls)
 {
 	bot_state_t *bs = x->bs;
 	vec3_t ang, dir, end, d;
@@ -1029,10 +1030,12 @@ static void IGX_AnchorTry(igx_t *x, float pitch, float yaw, float mind, int cls)
 	vectoangles(d, x->anchorview[x->numanchors]);
 	if (x->anchorview[x->numanchors][PITCH] > 180) x->anchorview[x->numanchors][PITCH] -= 360;
 	x->anchorclass[x->numanchors] = cls;
+	x->anchorline[x->numanchors] = line;
 	x->anchorlip[x->numanchors] = x->nearonly;
 	x->anchornz[x->numanchors] = tr.plane.normal[2];
 	x->numanchors++;
 }
+#define IGX_AnchorTry(...) IGX_AnchorTry2(__LINE__, __VA_ARGS__)
 
 /* IG-47 lip slingshot on a line: Billy's steep floor hooks (20-32 down) and low
  * ceiling hooks (10-18 up), short of the edge, along the line from the bot to
@@ -1204,7 +1207,10 @@ static void IGX_DropAnchors(igx_t *x, const vec3_t routedir)
 		IGX_AnchorTry(x, 60, baseyaw, 64, IGA_ROUTE);
 		return;
 	}
-	{	/* the ceiling over the drop: for the bot that fancies it (ig_plandropceilchance) */
+	/* the ceiling over the drop: for the bot that fancies it (ig_plandropceilchance) -- on a real drop only
+	 * (ig_plandropceilonly 1; Billy, 2026-12-03: bots in q2ctf1's hallways grappled straight up at the ceiling
+	 * for no reason -- these were offered every think, drop or not, at the route class's cheap hook price) */
+	if (!LibVarValue("ig_plandropceilonly", "1") || x->hookonly || x->dropseq) {	/* (hook-only: the caller found the drop -- a shaft down to the water too) */
 		int j, before;
 		static const float ceilpitch[2] = {-50, -70};
 		for (j = 0; j < 2; j++) {
@@ -2081,6 +2087,7 @@ int IG_Plan(bot_state_t *bs, bot_goal_t *goal, bot_moveresult_t *mr)
 			VectorCopy(x.anchorview[o->anchor], igp_state[c].flickview);
 			VectorCopy(x.anchors[o->anchor], igp_state[c].anchor);
 			igp_state[c].anchorclass = x.anchorclass[o->anchor];
+			igp_state[c].anchorline = x.anchorline[o->anchor];
 			igp_state[c].anchornz = x.anchornz[o->anchor];
 			igp_state[c].flickhold = o->holdland;
 			igp_state[c].flicktime = FloatTime();
@@ -2115,9 +2122,9 @@ int IG_Plan(bot_state_t *bs, bot_goal_t *goal, bot_moveresult_t *mr)
 						igp_state[c].chain++, !ground, iga_names[igp_state[c].anchorclass],
 						igp_state[c].anchornz > 0.7f ? "floor" : igp_state[c].anchornz < -0.7f ? "ceiling" : "wall");
 			if (trap_Cvar_VariableIntegerValue("ig_plandebug") == 2)
-				BotAI_Print(PRT_MESSAGE, "igfire %d view %.1f %.1f anchor %.0f %.0f %.0f eye %.0f %.0f %.0f\n", c,
+				BotAI_Print(PRT_MESSAGE, "igfire %d view %.1f %.1f anchor %.0f %.0f %.0f eye %.0f %.0f %.0f hookonly %d travel %d ground %d line %d\n", c,
 							x.lastview[PITCH], x.lastview[YAW], igp_state[c].anchor[0], igp_state[c].anchor[1],
-							igp_state[c].anchor[2], eye[0], eye[1], eye[2]);
+							igp_state[c].anchor[2], eye[0], eye[1], eye[2], x.hookonly, mr->traveltype & TRAVELTYPE_MASK, ground, o->anchor >= 0 ? x.anchorline[o->anchor] : igp_state[c].anchorline);
 		}
 		if (x.hook) IG_GrappleTravelNote(c);	/* ours: the watchdog keeps off */
 		if (ground && o->kind != PO_HOLD && o->kind != PO_HOLDHOP) igp_state[c].chain = 0;
