@@ -70,6 +70,17 @@ static int IG_RoleHuman(int client)
 	return LibVarValue("ig_rolehuman", "0") && client >= 0 && client < MAX_CLIENTS ? igh_hum[client].role : IGR_NONE;
 }
 
+/* the role a human chose (IG-62: the game's My Role menu and `role` command): libvar ig_rolepicks, a digit per
+ * client slot, 0 auto, 1 defence, 2 middle, 3 offence */
+static int IG_RolePicked(int client)
+{
+	char *s = LibVarGetString("ig_rolepicks");
+	int n = s ? (int) strlen(s) : 0;
+
+	if (client < 0 || client >= n || s[client] < '1' || s[client] > '3') return IGR_NONE;
+	return s[client] - '0';	/* IGR_DEFEND 1, IGR_MID 2, IGR_ATTACK 3 */
+}
+
 static void IG_RoleHumanTrack(bot_state_t *any, int i, float now)
 {
 	aas_entityinfo_t ent;
@@ -130,9 +141,12 @@ static void IG_RolesAssign(void)
 			if (!ent.valid) continue;
 			if (i != any->client && !BotSameTeam(any, i)) continue;
 			n++;
-			if ((!botstates[i] || !botstates[i]->inuse || IG_IsStandIn(i)) && LibVarValue("ig_rolehuman", "0")) {	/* a human: what is it playing? */
-				IG_RoleHumanTrack(any, i, FloatTime());
-				r = IG_RoleHuman(i);
+			if (!botstates[i] || !botstates[i]->inuse || IG_IsStandIn(i)) {	/* a human: what is it playing? */
+				r = IG_RolePicked(i);	/* chosen in the menu (the game's ig_botrolemenu) */
+				if (LibVarValue("ig_rolehuman", "0")) {	/* or read from play */
+					IG_RoleHumanTrack(any, i, FloatTime());
+					if (!r) r = IG_RoleHuman(i);
+				}
 				if (r > IGR_NONE && r <= IGR_ATTACK) { hum[r]++; sig = sig * 4 + r; }
 			}
 		}
