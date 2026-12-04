@@ -76,6 +76,7 @@ const char *IG_MemErrandName(int kind);
 /* sightings (B3: enemy memory; libvar ig_memsee, with ig_botarm): ai_ig_mem.c */
 struct bot_state_s;
 void IG_MemSee(struct bot_state_s *bs);
+void IG_ChaseLog(struct bot_state_s *bs);	/* diagnostic, ig_chaselog */
 int IG_InOurBase(struct bot_state_s *bs, const vec3_t point);
 int IG_MemSeenCount(struct bot_state_s *bs, int type, float maxage, int inourbase);
 float IG_MemLastSeen(struct bot_state_s *bs, int type);

@@ -2247,6 +2247,7 @@ int BotWantsToRetreat(bot_state_t *bs) {
 	}
 #endif
 	//
+	if (IG_FCChaseRun(bs)) return true;	/* IG: the chase run after the enemy carrier goes through the retreat node (ig_fcchase) */
 	if (IG_ArmRun(bs)) return true;	/* IG: B2, unarmed bots run (ig_arm) */
 	if (bs->enemy >= 0) {
 		BotEntityInfo(bs->enemy, &entinfo);
@@ -2272,6 +2273,7 @@ BotWantsToChase
 ==================
 */
 int BotWantsToChase(bot_state_t *bs) {
+	if (IG_FCChaseRun(bs)) return false;	/* IG: the chase run is the retreat node's (ig_fcchase) */
 	aas_entityinfo_t entinfo;
 
 	if (IG_ArmUnarmed(bs)) return false;	/* IG: B2, unarmed bots never chase (ig_arm) */

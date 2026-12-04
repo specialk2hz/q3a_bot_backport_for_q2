@@ -12,6 +12,7 @@ of the License, or (at your option) any later version.
 #include "../botlib/ai_q2_compat.h"
 #include "ai_main.h"
 #include "ai_dmq3.h"
+#include "ai_dmnet.h"
 #include "ai_ig_mem.h"
 
 float LibVarValue(const char *var_name, const char *value);
@@ -124,6 +125,41 @@ void IG_MemLog(int client)
  * changes nothing on its own; the carrier's stances read it (safe, overrun). libvar ig_seelog 1: a line a bot
  * every 2 s -- `igsee <client> <t> enemies <n> (<in our base>) mates <n> (<in our base>) last enemy <s ago>`. */
 void IG_ArmErrThink(bot_state_t *bs);
+/* Diagnostic (libvar ig_chaselog, off): once a second, a bot that sees the enemy carrying our flag within 2000 units
+ * logs `igchase <client> <seconds> <node> <its speed> <the carrier's speed> <distance> <closing u/s>` -- are
+ * chasers slower than the carrier they chase, and in which AI node */
+qboolean EntityCarriesFlag(aas_entityinfo_t *entinfo);
+int IG_FCChaseMoving(bot_state_t *bs);
+static float igch_next[MAX_CLIENTS], igch_dist[MAX_CLIENTS];
+void IG_ChaseLog(bot_state_t *bs)
+{
+	int c = bs->client, i;
+	aas_entityinfo_t e;
+	float now = FloatTime(), d, sp, csp;
+	const char *node;
+
+	if (c < 0 || c >= MAX_CLIENTS || !LibVarValue("ig_chaselog", "0") || gametype != GT_CTF) return;
+	if (now < igch_next[c] && igch_next[c] - now < 5) return;
+	igch_next[c] = now + 1;
+	for (i = 0; i < MAX_CLIENTS; i++) {
+		if (i == c || BotSameTeam(bs, i)) continue;
+		BotEntityInfo(i, &e);
+		if (!e.valid || !EntityCarriesFlag(&e)) continue;
+		d = Distance(bs->origin, e.origin);
+		if (d > 2000 || !BotEntityVisible(bs->entitynum, bs->eye, bs->viewangles, 360, i)) { igch_dist[c] = 0; return; }
+		sp = sqrt(bs->cur_ps.velocity[0] * bs->cur_ps.velocity[0] + bs->cur_ps.velocity[1] * bs->cur_ps.velocity[1]);
+		csp = sqrt((e.origin[0] - e.lastvisorigin[0]) * (e.origin[0] - e.lastvisorigin[0]) + (e.origin[1] - e.lastvisorigin[1]) * (e.origin[1] - e.lastvisorigin[1]));
+		csp = e.update_time > 0 ? csp / e.update_time : 0;
+		node = bs->ainode == AINode_Battle_Fight ? "fight" : bs->ainode == AINode_Battle_Chase ? "chase" : bs->ainode == AINode_Battle_Retreat ? "retreat" :
+			bs->ainode == AINode_Seek_LTG ? "seek" : bs->ainode == AINode_Battle_NBG || bs->ainode == AINode_Seek_NBG ? "item" : "other";
+		BotAI_Print(PRT_MESSAGE, "igchase %d %.1f %s %.0f %.0f %.0f %.0f %s %d\n", c, now, node, sp, csp, d, igch_dist[c] > 0 ? igch_dist[c] - d : 0,
+			bs->enemy == i ? "on-it" : bs->enemy >= 0 ? "other" : "none", IG_FCChaseMoving(bs));
+		igch_dist[c] = d;
+		return;
+	}
+	igch_dist[c] = 0;
+}
+
 void IG_MemSee(bot_state_t *bs)
 {
 	static float logged[MAX_CLIENTS];
@@ -134,6 +170,7 @@ void IG_MemSee(bot_state_t *bs)
 
 	if (c < 0 || c >= MAX_CLIENTS) return;
 	IG_ArmErrThink(bs);	/* (diagnostic, ig_armerrlog: ai_ig_arm.c) */
+	IG_ChaseLog(bs);	/* (diagnostic, ig_chaselog: below) */
 	if (!LibVarValue("ig_memsee", "0")) return;
 	m = IG_Mem(c);
 	for (i = 0; i < m->enemies.num; i++)	/* a new map's clock: what was seen before it is gone */

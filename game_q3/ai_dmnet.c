@@ -211,6 +211,7 @@ int BotNearbyGoal(bot_state_t *bs, int tfl, bot_goal_t *ltg, float range) {
 	if (IG_ArmTripOn(bs) && range > LibVarValue("ig_armnbgrange", "100"))	/* IG: B2, an arm trip's detours stay short */
 		range = LibVarValue("ig_armnbgrange", "100");
 	//
+	if (IG_FCChaseNoItems(bs)) return false;	/* IG: no item detours with the enemy carrier in sight (ig_fcchase) */
 	ret = trap_BotChooseNBGItem(bs->gs, bs->origin, bs->inventory, tfl, ltg, range);
 	/*
 	if (ret)
@@ -1056,6 +1057,7 @@ int BotLongTermGoal(bot_state_t *bs, int tfl, int retreat, bot_goal_t *goal) {
 	//
 	if (IG_ArmDrillGoal(bs, goal)) return 1;	/* IG: the re-arm drill (ig_armdrill) */
 	if (IG_ReturnDropped(bs, goal)) return 1;	/* IG: B5, our dropped flag close by: touch it, armed or not (ig_returns) */
+	if (retreat && IG_FCChaseGoal(bs, goal)) return 1;	/* IG: the chase run's goal: the enemy carrier (ig_fcchase) */
 	if (IG_ArmUpWanted(bs)) return IG_ArmUpGoal(bs, tfl, goal);	/* IG: B2, arming up before any task (ig_arm) */
 	if (IG_JobGoal(bs, goal)) return 1;
 	if (!retreat && IG_GuardGoal(bs, goal)) return 1;	/* IG: B4, a defender holds a guard spot while our flag is home (ig_guard) */	/* IG: a midfielder escorts our carrier home or cuts theirs off (ig_rolejobs) */

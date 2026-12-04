@@ -104,6 +104,10 @@ void IG_GuardView(bot_state_t *bs);
 const char *IG_GuardState(int client);
 int  IG_Prefire(bot_state_t *bs, int weapon, float projspeed, int enemy, const vec3_t enemyorg, const vec3_t enemyvel, vec3_t aim);	/* pre-fire at our stand (ig_prefire) */
 int  IG_PrefireHold(bot_state_t *bs);
+int  IG_FCChaseEnemy(bot_state_t *bs);	/* chasing the enemy carrier (ig_fcchase): ai_ig_fcchase.c */
+int  IG_FCChaseNoItems(bot_state_t *bs);
+int  IG_FCChaseRun(bot_state_t *bs);
+int  IG_FCChaseGoal(bot_state_t *bs, bot_goal_t *goal);
 const char *IG_JobState(int client);
 int  IG_OurFlagCarried(bot_state_t *bs);	/* an enemy carries our flag: ai_ig_carrier.c */
 const char *IG_ReturnState(int client);	/* B5, for the chase line: ai_ig_carrier.c */	/* B3: the hold, for the chase line: ai_ig_carrier.c */

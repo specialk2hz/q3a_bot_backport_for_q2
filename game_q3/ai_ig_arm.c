@@ -684,6 +684,7 @@ int IG_ArmUnarmed(bot_state_t *bs)
  * against an enemy within ig_armssgfight (250) units (Billy, 2026-11-30: let it fight back up close) */
 int IG_ArmRun(bot_state_t *bs)
 {
+	if (IG_FCChaseEnemy(bs)) return 0;	/* the enemy carrying our flag: chase it with what it has (ig_fcchase) */
 	if (!IG_ArmUnarmed(bs)) return 0;
 	if (INV(INVENTORY_SUPERSHOTGUN) > 0 && INV(INVENTORY_SHELLS) >= 2 && bs->enemy >= 0 &&
 		bs->inventory[ENEMY_HORIZONTAL_DIST] < LibVarValue("ig_armssgfight", "250"))
