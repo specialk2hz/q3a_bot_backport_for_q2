@@ -713,7 +713,7 @@ int IG_ArmHoldFire(bot_state_t *bs)
  * ammo) goes at once. Libvar ig_weapkeep (pushed with ig_botarm). */
 float IG_BotWeaponWeight(int weaponstate, int *inventory, int weapon);
 
-/* the power weapons first (Billy, 2026-11-30: "everyone is using pretty much shotgun"; the bots' own
+/* the power weapons first (Billy, 2026-11-30: nearly every bot fought with a shotgun; the bots' own
  * weapon files weight the shotguns 30-250 against the rocket launcher's 100): a bot with a power weapon
  * and its ammo fights with the best of those, except the super shotgun inside ig_weapssgclose (200)
  * units -- strong up close. Weapon numbers as weapons.c: chaingun 5, rocket launcher 8, hyperblaster 9,

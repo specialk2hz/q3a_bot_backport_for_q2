@@ -1339,7 +1339,7 @@ int IG_ClimbAimLetGoArc(int client, const vec3_t origin, const vec3_t velocity)
 /* ig_climbland bit 8: hold on until the pull stalls against the frame (the
  * wall takes the momentum), then let go at once over the landing. Without
  * it the bot let go at the threshold with the pull's speed and flew off the
- * side; holding on to the stuck rule (0.6 s) was "too long" (Billy). */
+ * side; holding on to the stuck rule (0.6 s) was too long, Billy found. */
 #define IG_STALL_LETGO 150
 int IG_ClimbAimOverhead(int client)
 {
