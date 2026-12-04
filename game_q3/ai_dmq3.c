@@ -3487,6 +3487,11 @@ void BotAimAtEnemy(bot_state_t *bs) {
 			}
 		}
 	}
+	/* IG: B4, a bot in our base aims at our stand ahead of an enemy coming for it (ig_prefire) */
+	if (enemyvisible && IG_Prefire(bs, wi.number, wi.speed, bs->enemy, entinfo.origin, enemyvelocity, target)) {
+		VectorCopy(target, bestorigin);
+		aim_accuracy = aim_accuracy < 0.8f ? aim_accuracy + 0.2f : 1;	/* a fixed point, not a moving player */
+	}
 	//
 	if (enemyvisible) {
 		BotAI_Trace(&trace, bs->eye, NULL, NULL, bestorigin, bs->entitynum, MASK_SHOT);
@@ -3550,6 +3555,7 @@ void BotCheckAttack(bot_state_t *bs) {
 
 	attackentity = bs->enemy;
 	if (IG_ArmHoldFire(bs)) return;	/* IG: B2, no blaster spam (ig_arm) */
+	if (IG_PrefireHold(bs)) return;	/* IG: B4, aim held on our stand, not firing yet (ig_prefire) */
 	//
 	BotEntityInfo(attackentity, &entinfo);
 	// if not attacking a player

@@ -593,6 +593,7 @@ BOTLIB_OBJS_ = \
 	game_q3/ai_ig_mem.o \
 	game_q3/ai_ig_carrier.o \
 	game_q3/ai_ig_roles.o \
+	game_q3/ai_ig_guard.o \
 	game_q3/ai_ig_status.o \
 	game_q3/ai_ig_highground.o \
 	game_q3/ai_team.o \

@@ -78,6 +78,7 @@ static void IGS_Doing(bot_state_t *bs, char *out, int size)
 	if (IG_CarrierDash(bs)) { Q_strncpyz(out, "capture dash", size); return; }	/* B3 stances (IG-57) */
 	if (IG_GrabAndGo(bs)) { Q_strncpyz(out, "grab and go", size); return; }
 	if (BotCTFCarryingFlag(bs) && IG_HoldState(bs->client)) { Q_strncpyz(out, IG_HoldState(bs->client), size); return; }
+	if (IG_GuardState(bs->client) && bs->ainode == AINode_Seek_LTG) { Q_strncpyz(out, IG_GuardState(bs->client), size); return; }
 	if (IG_JobState(bs->client) && (bs->ainode == AINode_Seek_LTG || bs->ainode == AINode_Battle_Retreat)) { Q_strncpyz(out, IG_JobState(bs->client), size); return; }
 	if (IG_ReturnState(bs->client) && (bs->ainode == AINode_Seek_LTG || bs->ainode == AINode_Battle_Retreat)) { Q_strncpyz(out, IG_ReturnState(bs->client), size); return; }
 	if (IG_ArmStatus(bs, out, size)) return;

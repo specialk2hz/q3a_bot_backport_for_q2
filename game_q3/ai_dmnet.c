@@ -1057,7 +1057,8 @@ int BotLongTermGoal(bot_state_t *bs, int tfl, int retreat, bot_goal_t *goal) {
 	if (IG_ArmDrillGoal(bs, goal)) return 1;	/* IG: the re-arm drill (ig_armdrill) */
 	if (IG_ReturnDropped(bs, goal)) return 1;	/* IG: B5, our dropped flag close by: touch it, armed or not (ig_returns) */
 	if (IG_ArmUpWanted(bs)) return IG_ArmUpGoal(bs, tfl, goal);	/* IG: B2, arming up before any task (ig_arm) */
-	if (IG_JobGoal(bs, goal)) return 1;	/* IG: a midfielder escorts our carrier home or cuts theirs off (ig_rolejobs) */
+	if (IG_JobGoal(bs, goal)) return 1;
+	if (!retreat && IG_GuardGoal(bs, goal)) return 1;	/* IG: B4, a defender holds a guard spot while our flag is home (ig_guard) */	/* IG: a midfielder escorts our carrier home or cuts theirs off (ig_rolejobs) */
 	if (IG_HuntGoal(bs, goal)) return 1;	/* IG: B5, the hunt: where the bot last saw our flag's carrier (ig_returns) */
 	if (IG_SearchGoal(bs, goal)) return 1;	/* IG: B5, no sighting: search their base, not camp their stand (ig_returns) */
 	if (IG_StandoffGoal(bs, goal)) return 1;	/* IG: B3, a carrier in a standoff holds a safe spot (ig_hold) */
@@ -1974,6 +1975,7 @@ int AINode_Seek_LTG(bot_state_t *bs)
 		}
 		bs->ideal_viewangles[2] *= 0.5;
 	}
+	if (!(moveresult.flags & (MOVERESULT_MOVEMENTVIEWSET|MOVERESULT_MOVEMENTVIEW|MOVERESULT_SWIMVIEW))) IG_GuardView(bs);	/* IG: B4, a guard watches our stand (ig_guard) */
 	IG_Slingshot(bs, &goal, &moveresult); /* IG: jump, hook ahead, let go (IG-9) */
 	//if the weapon is used for the bot movement
 	if (moveresult.flags & MOVERESULT_MOVEMENTWEAPON) bs->weaponnum = moveresult.weapon;

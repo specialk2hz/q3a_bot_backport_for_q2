@@ -99,6 +99,11 @@ int  IG_MidGoal(bot_state_t *bs, bot_goal_t *goal);
 enum { IGJ_NONE, IGJ_ESCORT, IGJ_CUTOFF, IGJ_RETURN, IGJ_WAIT };
 int  IG_Job(int client);
 int  IG_JobGoal(bot_state_t *bs, bot_goal_t *goal);
+int  IG_GuardGoal(bot_state_t *bs, bot_goal_t *goal);	/* the defender's guard spots (ig_guard): ai_ig_guard.c */
+void IG_GuardView(bot_state_t *bs);
+const char *IG_GuardState(int client);
+int  IG_Prefire(bot_state_t *bs, int weapon, float projspeed, int enemy, const vec3_t enemyorg, const vec3_t enemyvel, vec3_t aim);	/* pre-fire at our stand (ig_prefire) */
+int  IG_PrefireHold(bot_state_t *bs);
 const char *IG_JobState(int client);
 int  IG_OurFlagCarried(bot_state_t *bs);	/* an enemy carries our flag: ai_ig_carrier.c */
 const char *IG_ReturnState(int client);	/* B5, for the chase line: ai_ig_carrier.c */	/* B3: the hold, for the chase line: ai_ig_carrier.c */
