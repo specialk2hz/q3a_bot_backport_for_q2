@@ -29,9 +29,10 @@ of the License, or (at your option) any later version.
 #include "inv.h"
 
 extern bot_state_t *botstates[MAX_CLIENTS];
+qboolean EntityCarriesFlag(aas_entityinfo_t *entinfo);
 
 static int igrole[MAX_CLIENTS];	/* IGR_* */
-static int igrole_size[2];
+static int igrole_size[2], igrole_hsig[2];
 static float igrole_time;
 
 int IG_RolesOn(void)
@@ -49,6 +50,60 @@ const char *IG_RoleName(int role)
 	return role == IGR_DEFEND ? "defender" : role == IGR_MID ? "midfield" : role == IGR_ATTACK ? "attacker" : "";
 }
 
+/* Humans' roles, read from what they do (libvar ig_rolehuman, off; Billy, 2026-12-04: the roles went round the
+ * bots as if the human were not there -- with him defending, two defenders). Once a second, where each human is
+ * between our stand (0) and theirs (1) by route, carrying their flag counting as 1, averaged over about the last
+ * minute (ig_rolehumanwindow, 60 s). Defence at ig_rolehumandef (0.3) or under, offence at ig_rolehumanoff (0.55)
+ * or over, else the middle. A new reading must hold ig_rolehumanhold (15) s before it counts; none in the first 20 s
+ * of data (then the human counts as before: in the team's size, no role). The bots take the shares the humans leave.
+ * A stand-in for the benches: ig_rolestandin <client + 1> treats that bot as a human, its own role pinned to
+ * ig_rolestandinrole (1 defend, 2 middle, 3 attack). ig_rolehumanlog 1 logs each new reading, 2 the average too. */
+static struct { float x, seen, since; int role, cand; } igh_hum[MAX_CLIENTS];
+
+static int IG_IsStandIn(int client)
+{
+	return (int) LibVarValue("ig_rolestandin", "0") == client + 1;
+}
+
+static int IG_RoleHuman(int client)
+{
+	return LibVarValue("ig_rolehuman", "0") && client >= 0 && client < MAX_CLIENTS ? igh_hum[client].role : IGR_NONE;
+}
+
+static void IG_RoleHumanTrack(bot_state_t *any, int i, float now)
+{
+	aas_entityinfo_t ent;
+	bot_goal_t *own = BotTeam(any) == TEAM_RED ? &ctf_redflag : &ctf_blueflag, *their = BotTeam(any) == TEAM_RED ? &ctf_blueflag : &ctf_redflag;
+	float tau = LibVarValue("ig_rolehumanwindow", "60"), w, x;
+	int area, to, tt, cand;
+
+	BotEntityInfo(i, &ent);
+	if (!ent.valid || EntityIsDead(&ent) || !own->areanum || !their->areanum) return;
+	if (now < igh_hum[i].since) memset(&igh_hum[i], 0, sizeof(igh_hum[i]));	/* a new map's clock */
+	if (EntityCarriesFlag(&ent)) x = 1;
+	else {
+		if ((area = BotPointAreaNum(ent.origin)) <= 0) return;
+		to = trap_AAS_AreaTravelTimeToGoalArea(area, ent.origin, own->areanum, TFL_DEFAULT);
+		tt = trap_AAS_AreaTravelTimeToGoalArea(area, ent.origin, their->areanum, TFL_DEFAULT);
+		if (to <= 0 || tt <= 0) return;
+		x = (float) to / (to + tt);	/* 0 at our stand, 1 at theirs, by route */
+	}
+	w = tau > 1 ? exp(-1.0 / tau) : 0;
+	igh_hum[i].x = igh_hum[i].seen < 1 ? x : igh_hum[i].x * w + (1 - w) * x;
+	igh_hum[i].seen += 1;
+	if (LibVarValue("ig_rolehumanlog", "0") >= 2 && ((int) igh_hum[i].seen) % 15 == 0)
+		BotAI_Print(PRT_MESSAGE, "igrolehumanshare %d %.1f x %.2f (now %.2f)\n", i, now, igh_hum[i].x, x);
+	if (igh_hum[i].seen < 20) return;
+	cand = igh_hum[i].x >= LibVarValue("ig_rolehumanoff", "0.55") ? IGR_ATTACK :
+		igh_hum[i].x <= LibVarValue("ig_rolehumandef", "0.3") ? IGR_DEFEND : IGR_MID;
+	if (cand != igh_hum[i].cand) { igh_hum[i].cand = cand; igh_hum[i].since = now; }
+	if (cand != igh_hum[i].role && (!igh_hum[i].role || now - igh_hum[i].since >= LibVarValue("ig_rolehumanhold", "15"))) {
+		igh_hum[i].role = cand;
+		if (LibVarValue("ig_rolehumanlog", "0") || LibVarValue("ig_rolelog", "0"))
+			BotAI_Print(PRT_MESSAGE, "igrolehuman %d %.1f now %s (x %.2f: 0 our stand, 1 theirs)\n", i, now, IG_RoleName(cand), igh_hum[i].x);
+	}
+}
+
 /* recount: the shares of each team's size; bots without a role, or in a role over its count, fill the others */
 static void IG_RolesAssign(void)
 {
@@ -60,18 +115,34 @@ static void IG_RolesAssign(void)
 		bot_state_t *any = NULL;
 
 		n = nb = 0;
+		int hum[4] = {0, 0, 0, 0}, sig = 0;
+
 		for (i = 0; i < maxclients && i < MAX_CLIENTS; i++) {
-			if (botstates[i] && botstates[i]->inuse && BotTeam(botstates[i]) == team) { any = botstates[i]; bots[nb++] = i; }
+			if (botstates[i] && botstates[i]->inuse && BotTeam(botstates[i]) == team) {
+				any = botstates[i];
+				if (IG_IsStandIn(i)) { igrole[i] = (int) LibVarValue("ig_rolestandinrole", "1"); continue; }	/* (pinned, counted as a human) */
+				bots[nb++] = i;
+			}
 		}
 		if (!any) continue;
 		for (i = 0; i < maxclients && i < MAX_CLIENTS; i++) {	/* the team's size, humans included */
 			BotEntityInfo(i, &ent);
 			if (!ent.valid) continue;
-			if (i == any->client || BotSameTeam(any, i)) n++;
+			if (i != any->client && !BotSameTeam(any, i)) continue;
+			n++;
+			if ((!botstates[i] || !botstates[i]->inuse || IG_IsStandIn(i)) && LibVarValue("ig_rolehuman", "0")) {	/* a human: what is it playing? */
+				IG_RoleHumanTrack(any, i, FloatTime());
+				r = IG_RoleHuman(i);
+				if (r > IGR_NONE && r <= IGR_ATTACK) { hum[r]++; sig = sig * 4 + r; }
+			}
 		}
 		want[IGR_DEFEND] = (int) (n * LibVarValue("ig_roledefend", "0.25") + 0.5);
 		want[IGR_MID] = (int) (n * LibVarValue("ig_rolemid", "0.25") + 0.5);
 		if (n >= 3 && want[IGR_MID] < 1) want[IGR_MID] = 1;
+		/* the humans' roles are taken: the bots fill the rest (ig_rolehuman) */
+		want[IGR_DEFEND] = want[IGR_DEFEND] > hum[IGR_DEFEND] ? want[IGR_DEFEND] - hum[IGR_DEFEND] : 0;
+		want[IGR_MID] = want[IGR_MID] > hum[IGR_MID] ? want[IGR_MID] - hum[IGR_MID] : 0;
+		if (sig != igrole_hsig[t]) { igrole_hsig[t] = sig; igrole_size[t] = -1; }	/* a human's role changed: recount */
 		if (want[IGR_DEFEND] + want[IGR_MID] > nb) {	/* fewer bots than support roles: defence first */
 			want[IGR_DEFEND] = nb < want[IGR_DEFEND] ? nb : want[IGR_DEFEND];
 			want[IGR_MID] = nb - want[IGR_DEFEND] < want[IGR_MID] ? nb - want[IGR_DEFEND] : want[IGR_MID];
@@ -96,7 +167,8 @@ static void IG_RolesAssign(void)
 			if (!igrole[bots[i]]) igrole[bots[i]] = IGR_ATTACK;
 		}
 		if (LibVarValue("ig_rolelog", "0"))
-			BotAI_Print(PRT_MESSAGE, "igroles team %d size %d bots %d: defend %d mid %d attack %d\n", team, n, nb, want[IGR_DEFEND], want[IGR_MID], want[IGR_ATTACK]);
+			BotAI_Print(PRT_MESSAGE, "igroles team %d size %d bots %d: defend %d mid %d attack %d (humans: defend %d mid %d attack %d)\n", team, n, nb,
+				want[IGR_DEFEND], want[IGR_MID], want[IGR_ATTACK], hum[IGR_DEFEND], hum[IGR_MID], hum[IGR_ATTACK]);
 	}
 }
 
