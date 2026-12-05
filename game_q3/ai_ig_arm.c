@@ -738,9 +738,18 @@ int IG_WeapKeep(bot_state_t *bs, int pick)
 {
 	float cur, nw;
 
+	int stock = pick;
+
 	if (!LibVarValue("ig_weapkeep", "0")) return pick;
 	pick = IG_WeapPower(bs, pick);
 	if (pick == bs->weaponnum || bs->weaponnum <= 0) return pick;
+	/* the power rule wins over the keep rule (ig_weappowerforce, 1; Billy, 2026-12-05: bots with a rocket launcher
+	 * fought with the super shotgun -- its weight, 1.25 x over the launcher's out to 500 units in the bots' files,
+	 * kept it in hand however far the enemy): a power weapon the rule picked over the stock pick replaces a
+	 * weapon that is not one at once */
+	if (pick != stock && LibVarValue("ig_weappowerforce", "1") &&
+		bs->weaponnum != 5 && bs->weaponnum != 8 && bs->weaponnum != 9 && bs->weaponnum != 10 && bs->weaponnum != 11)
+		return pick;
 	cur = IG_BotWeaponWeight(bs->ws, bs->inventory, bs->weaponnum);
 	if (cur <= 0) return pick;
 	if (FloatTime() - bs->weaponchange_time < LibVarValue("ig_weaphold", "1.5")) return bs->weaponnum;

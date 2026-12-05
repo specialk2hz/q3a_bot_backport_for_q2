@@ -2122,9 +2122,10 @@ int IG_Plan(bot_state_t *bs, bot_goal_t *goal, bot_moveresult_t *mr)
 						igp_state[c].chain++, !ground, iga_names[igp_state[c].anchorclass],
 						igp_state[c].anchornz > 0.7f ? "floor" : igp_state[c].anchornz < -0.7f ? "ceiling" : "wall");
 			if (trap_Cvar_VariableIntegerValue("ig_plandebug") == 2)
-				BotAI_Print(PRT_MESSAGE, "igfire %d view %.1f %.1f anchor %.0f %.0f %.0f eye %.0f %.0f %.0f hookonly %d travel %d ground %d line %d\n", c,
+				BotAI_Print(PRT_MESSAGE, "igfire %d view %.1f %.1f anchor %.0f %.0f %.0f eye %.0f %.0f %.0f hookonly %d travel %d ground %d line %d speed %.0f\n", c,
 							x.lastview[PITCH], x.lastview[YAW], igp_state[c].anchor[0], igp_state[c].anchor[1],
-							igp_state[c].anchor[2], eye[0], eye[1], eye[2], x.hookonly, mr->traveltype & TRAVELTYPE_MASK, ground, o->anchor >= 0 ? x.anchorline[o->anchor] : igp_state[c].anchorline);
+							igp_state[c].anchor[2], eye[0], eye[1], eye[2], x.hookonly, mr->traveltype & TRAVELTYPE_MASK, ground, o->anchor >= 0 ? x.anchorline[o->anchor] : igp_state[c].anchorline,
+							sqrt(bs->cur_ps.velocity[0] * bs->cur_ps.velocity[0] + bs->cur_ps.velocity[1] * bs->cur_ps.velocity[1]));
 		}
 		if (x.hook) IG_GrappleTravelNote(c);	/* ours: the watchdog keeps off */
 		if (ground && o->kind != PO_HOLD && o->kind != PO_HOLDHOP) igp_state[c].chain = 0;
