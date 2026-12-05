@@ -211,7 +211,7 @@ int BotNearbyGoal(bot_state_t *bs, int tfl, bot_goal_t *ltg, float range) {
 	if (IG_ArmTripOn(bs) && range > LibVarValue("ig_armnbgrange", "100"))	/* IG: B2, an arm trip's detours stay short */
 		range = LibVarValue("ig_armnbgrange", "100");
 	//
-	if (IG_FCChaseNoItems(bs)) return false;	/* IG: no item detours with the enemy carrier in sight (ig_fcchase) */
+	if (IG_FCChaseNoItems(bs) || IG_PrefireDrillNoItems(bs)) return false;	/* IG: no item detours with the enemy carrier in sight (ig_fcchase) */
 	ret = trap_BotChooseNBGItem(bs->gs, bs->origin, bs->inventory, tfl, ltg, range);
 	/*
 	if (ret)

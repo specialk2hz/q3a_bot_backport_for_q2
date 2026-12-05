@@ -133,6 +133,7 @@ int IG_GuardGoal(bot_state_t *bs, bot_goal_t *goal)
 	if (igg[t].builtfor != own->areanum * 65536 + IG_AASNumAreas()) IG_GuardBuild(t, own, their);
 	if (!igg[t].n) return 0;
 	if (iggc[c].until - now > 60) iggc[c].until = 0;	/* a new map's clock */
+	if (LibVarValue("ig_prefiredrill", "0")) { iggc[c].spot = 0; iggc[c].until = now + 30; }	/* the drill: the best spot, held */
 	if (now >= iggc[c].until || iggc[c].spot >= igg[t].n) {
 		/* another spot, by score (each at least 10), not the one it is at */
 		for (i = 0, sum = 0; i < igg[t].n; i++) if (igg[t].n == 1 || i != iggc[c].spot) sum += igg[t].s[i].score > 10 ? igg[t].s[i].score : 10;
@@ -170,7 +171,8 @@ void IG_GuardView(bot_state_t *bs)
 	s = &igg[t].s[iggc[c].spot];
 	if (Distance(bs->origin, s->p) > 96) return;
 	if (now >= iggc[c].nextlook || iggc[c].nextlook - now > 60) {
-		if (s->nlook && random() < 0.35f) VectorCopy(s->look[(int) (random() * s->nlook) % s->nlook], iggc[c].look);
+		if (s->nlook && (random() < 0.35f || LibVarValue("ig_prefiredrill", "0")))	/* the drill: the ways in only */
+			VectorCopy(s->look[(int) (random() * s->nlook) % s->nlook], iggc[c].look);
 		else { VectorCopy(own->origin, iggc[c].look); iggc[c].look[2] += 16; }
 		iggc[c].nextlook = now + 1.5f + 2 * random();
 	}
@@ -201,6 +203,45 @@ const char *IG_GuardState(int client)
 static int iggp_hold[MAX_CLIENTS];
 static float iggp_holdtime[MAX_CLIENTS];	/* (set this think: a hold left from an earlier aim does not count) */
 static float iggp_logtime[MAX_CLIENTS];
+/* ig_prefire 2: each enemy's route time to our stand, kept to tell whether it is heading there */
+static struct { float t; int rt, team; float rate; } iggp_route[MAX_CLIENTS];
+
+/* ig_prefire 2: the enemy's time to our stand by route (s, at its speed if faster than a run), and whether it is
+ * heading there: its route time shrinking at ig_prefirerate (0.4) s a second or more, over the last half second */
+static int IG_PrefireRoute(int enemy, const vec3_t org, const vec3_t vel, bot_goal_t *own, int team, float *te)
+{
+	float now = FloatTime(), dt, sp;
+	int area, rt;
+
+	if ((area = BotPointAreaNum((float *) org)) <= 0) return 0;
+	rt = trap_AAS_AreaTravelTimeToGoalArea(area, (float *) org, own->areanum, TFL_DEFAULT);
+	if (rt <= 0) return 0;
+	sp = sqrt(vel[0] * vel[0] + vel[1] * vel[1]);
+	*te = rt / 100.0f * 320 / (sp > 320 ? sp : 320);
+	dt = now - iggp_route[enemy].t;
+	if (iggp_route[enemy].team != team || dt > 1.5f || dt < 0) {	/* first sight, or stale: start over */
+		iggp_route[enemy].t = now; iggp_route[enemy].rt = rt; iggp_route[enemy].team = team; iggp_route[enemy].rate = 0;
+		return 0;
+	}
+	if (dt >= 0.25f) {
+		iggp_route[enemy].rate = (iggp_route[enemy].rt - rt) / 100.0f / dt;
+		iggp_route[enemy].t = now; iggp_route[enemy].rt = rt;
+	}
+	return iggp_route[enemy].rate >= LibVarValue("ig_prefirerate", "0.4");
+}
+
+
+/* ig_prefirelog 2: why a visible enemy got no pre-fire, at most twice a second per bot */
+static int IG_PrefireNo(int c, const char *why, float de, float toward, int weapon)
+{
+	static float t[MAX_CLIENTS];
+
+	if (LibVarValue("ig_prefirelog", "0") >= 2 && (FloatTime() - t[c] >= 0.5f || FloatTime() < t[c])) {
+		t[c] = FloatTime();
+		BotAI_Print(PRT_MESSAGE, "igprefireno %d %.1f %s dist %.0f toward %.0f weapon %d\n", c, FloatTime(), why, de, toward, weapon);
+	}
+	return 0;
+}
 
 int IG_Prefire(bot_state_t *bs, int weapon, float projspeed, int enemy, const vec3_t enemyorg, const vec3_t enemyvel, vec3_t aim)
 {
@@ -216,22 +257,29 @@ int IG_Prefire(bot_state_t *bs, int weapon, float projspeed, int enemy, const ve
 	if (BotTeam(bs) == TEAM_RED) { own = &ctf_redflag; if (bs->redflagstatus) return 0; }
 	else if (BotTeam(bs) == TEAM_BLUE) { own = &ctf_blueflag; if (bs->blueflagstatus) return 0; }
 	else return 0;
-	if (!own->areanum || (weapon != WP_ROCKET_LAUNCHER && weapon != WP_RAILGUN)) return 0;
-	if (!IG_InOurBase(bs, bs->origin)) return 0;
 	VectorSubtract(own->origin, enemyorg, d);
 	d[2] = 0;
 	de = VectorNormalize(d);
-	if (de > LibVarValue("ig_prefirerange", "700")) return 0;
 	toward = d[0] * enemyvel[0] + d[1] * enemyvel[1];
-	if (de > 64 && toward < LibVarValue("ig_prefirespeed", "150")) return 0;
-	te = de > 64 ? (de - 32) / toward : 0;
+	if (!own->areanum || (weapon != WP_ROCKET_LAUNCHER && weapon != WP_RAILGUN)) return IG_PrefireNo(c, "weapon", de, toward, weapon);
+	if (LibVarValue("ig_prefire", "0") >= 2) {	/* by route: heading for our stand, from wherever; the bot near enough */
+		if (Distance(bs->origin, own->origin) > LibVarValue("ig_prefirereach", "1200")) return IG_PrefireNo(c, "botfar", de, toward, weapon);
+		if (de <= 64) te = 0;
+		else if (!IG_PrefireRoute(enemy, enemyorg, enemyvel, own, BotTeam(bs), &te)) return IG_PrefireNo(c, "notheading", de, iggp_route[enemy].rate * 100, weapon);
+	}
+	else {
+		if (!IG_InOurBase(bs, bs->origin)) return IG_PrefireNo(c, "notinbase", de, toward, weapon);
+		if (de > LibVarValue("ig_prefirerange", "700")) return IG_PrefireNo(c, "far", de, toward, weapon);
+		if (de > 64 && toward < LibVarValue("ig_prefirespeed", "150")) return IG_PrefireNo(c, "notclosing", de, toward, weapon);
+		te = de > 64 ? (de - 32) / toward : 0;
+	}
 	VectorCopy(own->origin, stand);
 	if (weapon == WP_ROCKET_LAUNCHER) {
 		stand[2] -= 8;	/* the foot of the stand: the splash */
-		if (!IG_GuardSees(bs->eye, stand)) return 0;
+		if (!IG_GuardSees(bs->eye, stand)) return IG_PrefireNo(c, "standunseen", de, toward, weapon);
 		tr = projspeed > 0 ? Distance(bs->eye, stand) / projspeed : 0;
-		if (te < tr - LibVarValue("ig_prefirelate", "0.35")) return 0;	/* too late: the stock aim */
-		if (te > tr + 1.5f) return 0;
+		if (te < tr - LibVarValue("ig_prefirelate", "0.35")) return IG_PrefireNo(c, "late", de, toward, weapon);	/* too late: the stock aim */
+		if (te > tr + 1.5f) return IG_PrefireNo(c, "early", de, toward, weapon);
 		mode = te <= tr + LibVarValue("ig_prefireearly", "0.25") ? 1 : 2;
 	}
 	else {
@@ -252,8 +300,16 @@ int IG_Prefire(bot_state_t *bs, int weapon, float projspeed, int enemy, const ve
 	return mode;
 }
 
+/* the pre-fire drill: red's defender takes no item detours (BotNearbyGoal) */
+int IG_PrefireDrillNoItems(bot_state_t *bs)
+{
+	return LibVarValue("ig_prefiredrill", "0") && BotTeam(bs) == TEAM_RED;
+}
+
 /* BotCheckAttack: holding the aim on our stand, not firing yet */
 int IG_PrefireHold(bot_state_t *bs)
 {
+	/* the pre-fire drill (libvar ig_prefiredrill, the game's src/ig/ig_prefiredrill.c): blue's runner never fires */
+	if (LibVarValue("ig_prefiredrill", "0") && BotTeam(bs) == TEAM_BLUE) return 1;
 	return bs->client >= 0 && bs->client < MAX_CLIENTS && iggp_hold[bs->client] && iggp_holdtime[bs->client] >= FloatTime() - 0.001f;
 }

@@ -2273,7 +2273,7 @@ BotWantsToChase
 ==================
 */
 int BotWantsToChase(bot_state_t *bs) {
-	if (IG_FCChaseRun(bs)) return false;	/* IG: the chase run is the retreat node's (ig_fcchase) */
+	if (IG_FCChaseRun(bs) || IG_PrefireDrillNoItems(bs)) return false;	/* IG: the chase run is the retreat node's (ig_fcchase); the pre-fire drill's defender stays home */
 	aas_entityinfo_t entinfo;
 
 	if (IG_ArmUnarmed(bs)) return false;	/* IG: B2, unarmed bots never chase (ig_arm) */

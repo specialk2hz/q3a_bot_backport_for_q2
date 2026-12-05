@@ -294,6 +294,7 @@ void IG_RolesThink(bot_state_t *bs)
 
 	if (!IG_RolesOn() || c < 0 || c >= MAX_CLIENTS) return;
 	if (now - igrole_time >= 1 || now < igrole_time) { igrole_time = now; IG_RolesAssign(); }
+	if (LibVarValue("ig_prefiredrill", "0")) igrole[c] = BotTeam(bs) == TEAM_RED ? IGR_DEFEND : IGR_ATTACK;	/* the pre-fire drill */
 	t = BotTeam(bs) == TEAM_RED ? 0 : 1;
 	ourflag = t == 0 ? bs->redflagstatus : bs->blueflagstatus;
 	theirflag = t == 0 ? bs->blueflagstatus : bs->redflagstatus;
