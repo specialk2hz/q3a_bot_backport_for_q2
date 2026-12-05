@@ -10,7 +10,7 @@ of the License, or (at your option) any later version.
  * team defends -- 3 of 5, which Billy saw as turtling. Here each team's bots hold one of three roles, in the same
  * shares at every team size: defenders ig_roledefend (0.25), midfielders ig_rolemid (0.25), the rest attack; each
  * rounded (at least one midfielder from 3 a side), so 4 a side is 1/1/2, 5 is 1/1/3, 6 is 2/1/3 (option A, chosen
- * from the way people play: one defender, a middle, the rest on offence). Humans count in the team's size and play
+ * from the way people play: one defender, a middle, the rest on offense). Humans count in the team's size and play
  * as they like; only bots get roles. A bot keeps its role across lives; the roles are recounted when the team's
  * size changes. The stock leader's orders are skipped while roles are on.
  *   defender: defends our flag (the stock defend task);
@@ -53,12 +53,12 @@ const char *IG_RoleName(int role)
 /* Humans' roles, read from what they do (libvar ig_rolehuman, off; Billy, 2026-12-04: the roles went round the
  * bots as if the human were not there -- with him defending, two defenders). Once a second, where each human is
  * between our stand (0) and theirs (1) by route, carrying their flag counting as 1, averaged over about the last
- * minute (ig_rolehumanwindow, 60 s). Defence at ig_rolehumandef (0.3) or under, offence at ig_rolehumanoff (0.55)
+ * minute (ig_rolehumanwindow, 60 s). Defense at ig_rolehumandef (0.3) or under, offense at ig_rolehumanoff (0.55)
  * or over, else the middle. A new reading must hold ig_rolehumanhold (15) s before it counts; none in the first 20 s
  * of data (then the human counts as before: in the team's size, no role). The bots take the shares the humans leave.
  * A stand-in for the benches: ig_rolestandin <client + 1> treats that bot as a human, its own role pinned to
  * ig_rolestandinrole (1 defend, 2 middle, 3 attack). ig_rolehumanlog 1 logs each new reading, 2 the average too. */
-static struct { float x, seen, since; int role, cand; } igh_hum[MAX_CLIENTS];
+static struct { float x, seen, since, told; int role, cand, toldrole; } igh_hum[MAX_CLIENTS];
 
 static int IG_IsStandIn(int client)
 {
@@ -71,7 +71,7 @@ static int IG_RoleHuman(int client)
 }
 
 /* the role a human chose (IG-62: the game's My Role menu and `role` command): libvar ig_rolepicks, a digit per
- * client slot, 0 auto, 1 defence, 2 middle, 3 offence */
+ * client slot, 0 auto, 1 defense, 2 middle, 3 offense */
 static int IG_RolePicked(int client)
 {
 	char *s = LibVarGetString("ig_rolepicks");
@@ -79,6 +79,16 @@ static int IG_RolePicked(int client)
 
 	if (client < 0 || client >= n || s[client] < '1' || s[client] > '3') return IGR_NONE;
 	return s[client] - '0';	/* IGR_DEFEND 1, IGR_MID 2, IGR_ATTACK 3 */
+}
+
+/* the reading, to the game (IG-62: `role`, the My Role row), sent by a bot on the human's team -- the brain speaks
+ * only through bots: `ig_rolesaw <client> <role>` on a change and every 5 s */
+static void IG_RoleHumanTell(bot_state_t *any, int i, float now)
+{
+	if (igh_hum[i].role == igh_hum[i].toldrole && now - igh_hum[i].told < 5 && now >= igh_hum[i].told) return;
+	trap_EA_Command(any->client, va("ig_rolesaw %d %d", i, igh_hum[i].role));
+	igh_hum[i].toldrole = igh_hum[i].role;
+	igh_hum[i].told = now;
 }
 
 static void IG_RoleHumanTrack(bot_state_t *any, int i, float now)
@@ -108,8 +118,10 @@ static void IG_RoleHumanTrack(bot_state_t *any, int i, float now)
 	cand = igh_hum[i].x >= LibVarValue("ig_rolehumanoff", "0.55") ? IGR_ATTACK :
 		igh_hum[i].x <= LibVarValue("ig_rolehumandef", "0.3") ? IGR_DEFEND : IGR_MID;
 	if (cand != igh_hum[i].cand) { igh_hum[i].cand = cand; igh_hum[i].since = now; }
+	IG_RoleHumanTell(any, i, now);
 	if (cand != igh_hum[i].role && (!igh_hum[i].role || now - igh_hum[i].since >= LibVarValue("ig_rolehumanhold", "15"))) {
 		igh_hum[i].role = cand;
+		IG_RoleHumanTell(any, i, now);
 		if (LibVarValue("ig_rolehumanlog", "0") || LibVarValue("ig_rolelog", "0"))
 			BotAI_Print(PRT_MESSAGE, "igrolehuman %d %.1f now %s (x %.2f: 0 our stand, 1 theirs)\n", i, now, IG_RoleName(cand), igh_hum[i].x);
 	}
@@ -157,7 +169,7 @@ static void IG_RolesAssign(void)
 		want[IGR_DEFEND] = want[IGR_DEFEND] > hum[IGR_DEFEND] ? want[IGR_DEFEND] - hum[IGR_DEFEND] : 0;
 		want[IGR_MID] = want[IGR_MID] > hum[IGR_MID] ? want[IGR_MID] - hum[IGR_MID] : 0;
 		if (sig != igrole_hsig[t]) { igrole_hsig[t] = sig; igrole_size[t] = -1; }	/* a human's role changed: recount */
-		if (want[IGR_DEFEND] + want[IGR_MID] > nb) {	/* fewer bots than support roles: defence first */
+		if (want[IGR_DEFEND] + want[IGR_MID] > nb) {	/* fewer bots than support roles: defense first */
 			want[IGR_DEFEND] = nb < want[IGR_DEFEND] ? nb : want[IGR_DEFEND];
 			want[IGR_MID] = nb - want[IGR_DEFEND] < want[IGR_MID] ? nb - want[IGR_DEFEND] : want[IGR_MID];
 		}
@@ -174,7 +186,7 @@ static void IG_RolesAssign(void)
 			if (r > IGR_NONE && r <= IGR_ATTACK && have[r] < want[r]) have[r]++;
 			else igrole[bots[i]] = IGR_NONE;
 		}
-		for (i = 0; i < nb; i++) {	/* fill: defence, the middle, then attack */
+		for (i = 0; i < nb; i++) {	/* fill: defense, the middle, then attack */
 			if (igrole[bots[i]]) continue;
 			for (r = IGR_DEFEND; r <= IGR_ATTACK; r++)
 				if (have[r] < want[r]) { igrole[bots[i]] = r; have[r]++; break; }
