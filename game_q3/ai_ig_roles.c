@@ -53,8 +53,8 @@ const char *IG_RoleName(int role)
 /* Humans' roles, read from what they do (libvar ig_rolehuman, off; Billy, 2026-12-04: the roles went round the
  * bots as if the human were not there -- with him defending, two defenders). Once a second, where each human is
  * between our stand (0) and theirs (1) by route, carrying their flag counting as 1, averaged over about the last
- * minute (ig_rolehumanwindow, 60 s). Defense at ig_rolehumandef (0.3) or under, offense at ig_rolehumanoff (0.55)
- * or over, else the middle. A new reading must hold ig_rolehumanhold (15) s before it counts; none in the first 20 s
+ * half minute (ig_rolehumanwindow, 30 s; 60 until 2026-12-05: Billy found the switch to the middle a minute late). Defense at ig_rolehumandef (0.3) or under, offense at ig_rolehumanoff (0.55)
+ * or over, else the middle. A new reading comes ig_rolehumanhold (8) s after the last at the soonest; none in the first 20 s
  * of data (then the human counts as before: in the team's size, no role). The bots take the shares the humans leave.
  * A stand-in for the benches: ig_rolestandin <client + 1> treats that bot as a human, its own role pinned to
  * ig_rolestandinrole (1 defend, 2 middle, 3 attack). ig_rolehumanlog 1 logs each new reading, 2 the average too. */
@@ -95,7 +95,7 @@ static void IG_RoleHumanTrack(bot_state_t *any, int i, float now)
 {
 	aas_entityinfo_t ent;
 	bot_goal_t *own = BotTeam(any) == TEAM_RED ? &ctf_redflag : &ctf_blueflag, *their = BotTeam(any) == TEAM_RED ? &ctf_blueflag : &ctf_redflag;
-	float tau = LibVarValue("ig_rolehumanwindow", "60"), w, x;
+	float tau = LibVarValue("ig_rolehumanwindow", "30"), w, x;
 	int area, to, tt, cand;
 
 	BotEntityInfo(i, &ent);
@@ -119,7 +119,7 @@ static void IG_RoleHumanTrack(bot_state_t *any, int i, float now)
 		igh_hum[i].x <= LibVarValue("ig_rolehumandef", "0.3") ? IGR_DEFEND : IGR_MID;
 	if (cand != igh_hum[i].cand) { igh_hum[i].cand = cand; igh_hum[i].since = now; }
 	IG_RoleHumanTell(any, i, now);
-	if (cand != igh_hum[i].role && (!igh_hum[i].role || now - igh_hum[i].since >= LibVarValue("ig_rolehumanhold", "15"))) {
+	if (cand != igh_hum[i].role && (!igh_hum[i].role || now - igh_hum[i].since >= LibVarValue("ig_rolehumanhold", "8"))) {
 		igh_hum[i].role = cand;
 		IG_RoleHumanTell(any, i, now);
 		if (LibVarValue("ig_rolehumanlog", "0") || LibVarValue("ig_rolelog", "0"))
