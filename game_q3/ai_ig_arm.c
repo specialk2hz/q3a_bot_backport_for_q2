@@ -192,6 +192,26 @@ static int IG_ArmBaseItem(bot_state_t *bs, const vec3_t org)
 	return Distance(org, own->origin) < LibVarValue("ig_armrailbase", "900");
 }
 
+/* the power weapons only, for an unarmed bot (ig_armreachpower; Billy, 2026-12-05: bots fought with shotguns,
+ * unarmed 70% of the time on 27914 -- the reach limit sent them past power weapons more than 6 s away): a power
+ * weapon it lacks, or ammo for one it holds empty */
+static float IG_ArmWantPower(const char *cls, const vec3_t org, void *ctx)
+{
+	bot_state_t *bs = ctx;
+
+	if (IG_ArmArmed(bs)) return 0;
+	if (bs->ltgtype == LTG_DEFENDKEYAREA && !IG_ArmOwnHalf(bs, org)) return 0;
+	if (!strcmp(cls, "weapon_rocketlauncher")) return INV(INVENTORY_ROCKETLAUNCHER) ? 0 : 1.0f;
+	if (!strcmp(cls, "weapon_railgun")) return INV(INVENTORY_RAILGUN) ? 0 : 0.95f;
+	if (!strcmp(cls, "weapon_chaingun")) return INV(INVENTORY_CHAINGUN) ? 0 : 0.9f;
+	if (!strcmp(cls, "weapon_hyperblaster")) return INV(INVENTORY_HYPERBLASTER) ? 0 : 0.9f;
+	if (!strcmp(cls, "ammo_rockets")) return INV(INVENTORY_ROCKETLAUNCHER) ? 0.8f : 0;
+	if (!strcmp(cls, "ammo_slugs")) return INV(INVENTORY_RAILGUN) ? 0.8f : 0;
+	if (!strcmp(cls, "ammo_bullets")) return INV(INVENTORY_CHAINGUN) ? 0.7f : 0;
+	if (!strcmp(cls, "ammo_cells")) return INV(INVENTORY_HYPERBLASTER) ? 0.7f : 0;
+	return 0;
+}
+
 static float IG_ArmWantRL(const char *cls, const vec3_t org, void *ctx)
 {
 	bot_state_t *bs = ctx;
@@ -622,10 +642,16 @@ int IG_ArmUpGoal(bot_state_t *bs, int tfl, bot_goal_t *goal)
 		if (bs->ltgtype == LTG_DEFENDKEYAREA && LibVarValue("ig_armdefendbase", "1") && LibVarValue("ig_armreachdefend", "1") &&
 			(!(only = (int) LibVarValue("ig_reachdefteam", "0")) || (only == 1) == (BotTeam(bs) == TEAM_RED))) reach = 0;
 
+		/* power weapons reach further (ig_armreachpower, s of route; 0 = as the rest) */
+		int preach = reach, ponly = (int) LibVarValue("ig_armpowerteam", "0");
+		if (reach > 0 && LibVarValue("ig_armreachpower", "0") > 0 && (!ponly || (ponly == 1) == (BotTeam(bs) == TEAM_RED)))
+			preach = (int) (LibVarValue("ig_armreachpower", "0") * 100);
+
 		igarm_claimhit = 0;
 		if (IG_ArmChooseC(bs->gs, bs->origin, tfl, IG_ArmWantRL, bs, reach, LibVarValue("ig_armrldist", "800")) ||
 			(igarm_claimhit && LibVarValue("ig_armclaimrail", "1") &&
 			 (railpick = IG_ArmChooseC(bs->gs, bs->origin, tfl, IG_ArmWantRail, bs, 0, LibVarValue("ig_armraildist", "1200")))) ||
+			(preach != reach && IG_ArmChooseC(bs->gs, bs->origin, tfl, IG_ArmWantPower, bs, preach, 0)) ||
 			IG_ArmChooseC(bs->gs, bs->origin, tfl, IG_ArmWant, bs, reach, 0)) {
 			ERR(c).deadline = now + (railpick ? 25 : 10);	/* (the railgun's trip down the lift, as IGE_RAIL's) */
 			igel_itemstart[c] = now; igel_items[c]++; igel_arrive[c] = 0; memset(igel_node[c], 0, sizeof(igel_node[c]));
