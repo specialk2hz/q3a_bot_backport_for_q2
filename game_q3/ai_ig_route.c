@@ -35,6 +35,72 @@ extern int red_numaltroutegoals, blue_numaltroutegoals;
 static int igar_builtfor;
 static int igar_swim[2][MAX_ALTROUTEGOALS];
 
+/* The ways across the middle (ig_altroutefind 1, the default): Quake III's finder looks only at cluster and view
+ * portal areas, floods the ones it keeps into connected groups and takes the area nearest each group's centre: on
+ * q2ctf1 the water passage joins the upper route's group, and no waypoint is in the water. Here: the areas whose
+ * centres lie within ig_waysband (96) units of the middle (the plane halfway between the stands) on a route between
+ * them no more than ig_waysmax (1.25) times the direct one, grouped where they lie within ig_wayslink (256) units of
+ * each other and ig_wayszlink (64) in height (a passage under another stays apart; water areas at any depth), one waypoint each -- its area quickest through. */
+static int IG_WaysFind(int t, aas_altroutegoal_t *out, int max)
+{
+	static int cand[4096], grp[4096], tt[4096], wet[4096];
+	bot_goal_t *from = t == 0 ? &ctf_blueflag : &ctf_redflag, *to = t == 0 ? &ctf_redflag : &ctf_blueflag;
+	aas_areainfo_t ai;
+	vec3_t ax, mid, d;
+	float band = LibVarValue("ig_waysband", "96"), link = LibVarValue("ig_wayslink", "256"), zlink = LibVarValue("ig_wayszlink", "64"), pr;
+	int n = 0, a, i, j, g, ng = 0, direct, t1, t2, best, changed, nareas = IG_AASNumAreas();
+
+	direct = trap_AAS_AreaTravelTimeToGoalArea(from->areanum, from->origin, to->areanum, TFL_DEFAULT);
+	if (direct <= 0) return 0;
+	VectorSubtract(to->origin, from->origin, ax);
+	ax[2] = 0;
+	VectorNormalize(ax);
+	VectorAdd(to->origin, from->origin, mid);
+	VectorScale(mid, 0.5f, mid);
+	for (a = 1; a < nareas && n < 4096; a++) {
+		trap_AAS_AreaInfo(a, &ai);
+		VectorSubtract(ai.center, mid, d);
+		pr = d[0] * ax[0] + d[1] * ax[1];
+		if (pr < -band || pr > band) continue;
+		t1 = trap_AAS_AreaTravelTimeToGoalArea(from->areanum, from->origin, a, TFL_DEFAULT);
+		t2 = trap_AAS_AreaTravelTimeToGoalArea(a, ai.center, to->areanum, TFL_DEFAULT);
+		if (t1 <= 0 || t2 <= 0 || t1 + t2 > direct * LibVarValue("ig_waysmax", "1.25")) continue;
+		cand[n] = a; tt[n] = t1 + t2; grp[n] = n; wet[n] = (trap_AAS_PointContents(ai.center) & CONTENTS_WATER) ? 1 : 0; n++;
+	}
+	do {	/* single linkage: the smaller group number spreads */
+		changed = 0;
+		for (i = 0; i < n; i++) {
+			vec3_t ci;
+			trap_AAS_AreaInfo(cand[i], &ai); VectorCopy(ai.center, ci);
+			for (j = i + 1; j < n; j++) {
+				if (grp[i] == grp[j]) continue;
+				trap_AAS_AreaInfo(cand[j], &ai);
+				if (Distance(ci, ai.center) > link || (fabs(ci[2] - ai.center[2]) > zlink && !(wet[i] && wet[j]))) continue;	/* water: one body */
+				g = grp[i] < grp[j] ? grp[i] : grp[j];
+				grp[i] = grp[j] = g;
+				changed = 1;
+			}
+		}
+	} while (changed);
+	for (i = 0; i < n && ng < max; i++) {	/* each group: its quickest area */
+		int size = 0;
+		if (grp[i] != i) continue;
+		best = -1;
+		for (j = 0; j < n; j++) if (grp[j] == i) { size++; if (best < 0 || tt[j] < tt[best]) best = j; }
+		trap_AAS_AreaInfo(cand[best], &ai);
+		VectorCopy(ai.center, out[ng].origin);
+		out[ng].areanum = cand[best];
+		out[ng].starttraveltime = trap_AAS_AreaTravelTimeToGoalArea(from->areanum, from->origin, cand[best], TFL_DEFAULT);
+		out[ng].goaltraveltime = tt[best] - out[ng].starttraveltime;
+		out[ng].extratraveltime = tt[best] > direct ? tt[best] - direct : 0;
+		if (LibVarValue("ig_routelog", "0"))
+			BotAI_Print(PRT_MESSAGE, "igway into %s %d at %.0f %.0f %.0f: %.1f s (direct %.1f), %d areas\n", t == 0 ? "red" : "blue", ng,
+				ai.center[0], ai.center[1], ai.center[2], tt[best] / 100.0f, direct / 100.0f, size);
+		ng++;
+	}
+	return ng;
+}
+
 /* worked out for this map, once both flags have areas (ig_altroutes 1 or 2) */
 static void IG_AltRoutesBuild(void)
 {
@@ -45,12 +111,18 @@ static void IG_AltRoutesBuild(void)
 	key = ctf_redflag.areanum * 65536 + ctf_blueflag.areanum + IG_AASNumAreas();
 	if (key == igar_builtfor) return;
 	igar_builtfor = key;
-	red_numaltroutegoals = trap_AAS_AlternativeRouteGoals(ctf_blueflag.origin, ctf_blueflag.areanum,
-		ctf_redflag.origin, ctf_redflag.areanum, TFL_DEFAULT, red_altroutegoals, MAX_ALTROUTEGOALS,
-		ALTROUTEGOAL_CLUSTERPORTALS | ALTROUTEGOAL_VIEWPORTALS);
-	blue_numaltroutegoals = trap_AAS_AlternativeRouteGoals(ctf_redflag.origin, ctf_redflag.areanum,
-		ctf_blueflag.origin, ctf_blueflag.areanum, TFL_DEFAULT, blue_altroutegoals, MAX_ALTROUTEGOALS,
-		ALTROUTEGOAL_CLUSTERPORTALS | ALTROUTEGOAL_VIEWPORTALS);
+	if (LibVarValue("ig_altroutefind", "1")) {	/* the ways across the middle */
+		red_numaltroutegoals = IG_WaysFind(0, red_altroutegoals, MAX_ALTROUTEGOALS);
+		blue_numaltroutegoals = IG_WaysFind(1, blue_altroutegoals, MAX_ALTROUTEGOALS);
+	}
+	else {	/* Quake III's finder, base to base */
+		red_numaltroutegoals = trap_AAS_AlternativeRouteGoals(ctf_blueflag.origin, ctf_blueflag.areanum,
+			ctf_redflag.origin, ctf_redflag.areanum, TFL_DEFAULT, red_altroutegoals, MAX_ALTROUTEGOALS,
+			ALTROUTEGOAL_CLUSTERPORTALS | ALTROUTEGOAL_VIEWPORTALS);
+		blue_numaltroutegoals = trap_AAS_AlternativeRouteGoals(ctf_redflag.origin, ctf_redflag.areanum,
+			ctf_blueflag.origin, ctf_blueflag.areanum, TFL_DEFAULT, blue_altroutegoals, MAX_ALTROUTEGOALS,
+			ALTROUTEGOAL_CLUSTERPORTALS | ALTROUTEGOAL_VIEWPORTALS);
+	}
 	for (t = 0; t < 2; t++) {
 		int n = t == 0 ? red_numaltroutegoals : blue_numaltroutegoals;
 
