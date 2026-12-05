@@ -5131,6 +5131,13 @@ int BotGetAlternateRouteGoal(bot_state_t *bs, int base) {
 	}
 	if (!numaltroutegoals)
 		return false;
+	if (gametype == GT_CTF && LibVarValue("ig_altroutes", "0") >= 3) {	// IG: the way by the situation (ai_ig_route.c)
+		if (!IG_WaysOn(bs) || (rnd = IG_WayPick(bs, base, altroutegoals, numaltroutegoals)) < 0) {
+			bs->altroutegoal.areanum = 0;
+			return false;
+		}
+	}
+	else
 	rnd = (float) random() * numaltroutegoals;
 	if (rnd >= numaltroutegoals)
 		rnd = numaltroutegoals-1;

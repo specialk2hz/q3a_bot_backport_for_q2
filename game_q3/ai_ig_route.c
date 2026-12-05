@@ -17,6 +17,7 @@ of the License, or (at your option) any later version.
  *     the other way), worked out once a map; the bots do not use them (the stock calls still find none). With
  *     ig_routelog 1 each run is logged (below) -- the baseline.
  *   ig_altroutes 2: the bots use them, as Quake III does (a random waypoint).
+ *   ig_altroutes 3: the bots pick one by the situation (step 2, below).
  * ig_routelog 1: the waypoints at map load (igaltroute <team> <i> <x y z> extra <s> swim <0/1>), and each run -- a
  * bot going for their flag, or carrying it home -- when it ends (igroute <client> <time> <attack|carry> <s> <how>
  * swim <0/1> via <waypoints passed, within ig_routenear (200) units, or ->) cross <x y z where it first crossed the
@@ -161,6 +162,8 @@ int IG_AltRoutesUse(void)
 	return LibVarValue("ig_altroutes", "0") >= 2;
 }
 
+static void IG_WayWatch(bot_state_t *bs);
+
 /* each think (ig_routelog): runs, a point every 0.25 s */
 #define IGR_PTS 256
 static struct {
@@ -199,7 +202,9 @@ void IG_RouteThink(bot_state_t *bs)
 	int c = bs->client, kind;
 	float now = FloatTime();
 
-	if (c < 0 || c >= MAX_CLIENTS || gametype != GT_CTF || !LibVarValue("ig_routelog", "0")) return;
+	if (c < 0 || c >= MAX_CLIENTS || gametype != GT_CTF) return;
+	IG_WayWatch(bs);	/* step 2's memory (ig_altroutes 3) */
+	if (!LibVarValue("ig_routelog", "0")) return;
 	IG_AltRoutesBuild();
 	if (now < igr[c].last) igr[c].kind = 0;	/* a new map's clock */
 	if (BotIsDead(bs)) { if (igr[c].kind) IG_RouteEnd(bs, "died"); return; }
@@ -240,4 +245,113 @@ void IG_RouteThink(bot_state_t *bs)
 			igr[c].side = 2;
 		}
 	}
+}
+
+/* ---- Step 2: the way picked by the situation (ig_altroutes 3; Billy, 2026-12-05) ----
+ * Where Quake III takes a random waypoint (an attack run, a return, a carry from their stand), the bot scores each
+ * way across the middle and takes the cheapest:
+ *   its time, from the bot through the way to where it is going (the way's own route time, s);
+ *   danger: enemies its team saw within ig_waynear (500) units of the way in the last ig_waymemory (20) s,
+ *     ig_waysight (1.5) s each, and mates killed there, ig_waydeath (3) s each, fading with age;
+ *   crowding: ig_waycrowd (1) s for each mate already on its way through it;
+ *   a lean of its own: up to +-ig_waylean (1) s per way, fixed for the bot and the map.
+ * Ways more than ig_wayextra (3) s slower than the quickest are left out. ig_waysteam 1/2: one team only (the other
+ * takes no waypoint), for head-to-head benches. ig_wayswho: who picks (1 carriers, 2 attackers, 4 the rest; 7). ig_routelog 1 logs each pick (igwaypick). */
+#define IGW_EVENTS 128
+static struct { float t; vec3_t p; int team, kind; } igw_ev[IGW_EVENTS];	/* kind 1 enemy seen, 2 mate killed */
+static int igw_next;
+static int igw_dead[MAX_CLIENTS];
+static float igw_seen[MAX_CLIENTS], igw_deadscan;
+
+static void IG_WayEvent(const vec3_t p, int team, int kind)
+{
+	igw_ev[igw_next].t = FloatTime();
+	VectorCopy(p, igw_ev[igw_next].p);
+	igw_ev[igw_next].team = team;
+	igw_ev[igw_next].kind = kind;
+	igw_next = (igw_next + 1) % IGW_EVENTS;
+}
+
+int IG_WaysOn(bot_state_t *bs)
+{
+	int only = (int) LibVarValue("ig_waysteam", "0");
+
+	int who = (int) LibVarValue("ig_wayswho", "7"), mine = BotCTFCarryingFlag(bs) ? 1 : bs->ltgtype == LTG_GETFLAG ? 2 : 4;
+
+	if (gametype != GT_CTF || LibVarValue("ig_altroutes", "0") < 3) return 0;
+	if (!(who & mine)) return 0;	/* ig_wayswho: 1 carriers, 2 attackers, 4 the rest (returns) */
+	return !only || (only == 1) == (BotTeam(bs) == TEAM_RED);
+}
+
+/* each think: what the team saw (its enemy, at most once a second a bot) and its mates' deaths (all bots, 5 a second) */
+static void IG_WayWatch(bot_state_t *bs)
+{
+	float now = FloatTime();
+	aas_entityinfo_t e;
+	int i, team = BotTeam(bs);
+
+	if (LibVarValue("ig_altroutes", "0") < 3) return;
+	if (now < igw_deadscan) { memset(igw_ev, 0, sizeof(igw_ev)); igw_deadscan = 0; memset(igw_seen, 0, sizeof(igw_seen)); }	/* a new map */
+	if (bs->enemy >= 0 && bs->enemy < MAX_CLIENTS && bs->enemyvisible_time > now - 0.3f && now - igw_seen[bs->client] >= 1) {
+		BotEntityInfo(bs->enemy, &e);
+		if (e.valid) { IG_WayEvent(e.origin, team, 1); igw_seen[bs->client] = now; }
+	}
+	if (now - igw_deadscan < 0.2f) return;
+	igw_deadscan = now;
+	for (i = 0; i < maxclients && i < MAX_CLIENTS; i++) {
+		int dead;
+		BotEntityInfo(i, &e);
+		if (!e.valid) { igw_dead[i] = 0; continue; }
+		dead = EntityIsDead(&e) ? 1 : 0;
+		if (dead && !igw_dead[i]) IG_WayEvent(e.origin, BotSameTeam(bs, i) ? team : (team == TEAM_RED ? TEAM_BLUE : TEAM_RED), 2);
+		igw_dead[i] = dead;
+	}
+}
+
+extern bot_state_t *botstates[MAX_CLIENTS];
+
+int IG_WayPick(bot_state_t *bs, int base, aas_altroutegoal_t *ways, int n)
+{
+	bot_goal_t *dest;
+	float now = FloatTime(), mem = LibVarValue("ig_waymemory", "20"), near = LibVarValue("ig_waynear", "500");
+	float cost[32], tm[32], best = 1e9f, fastest = 1e9f, age, w;
+	int i, k, c = bs->client, pick = -1, t1, t2, nearest;
+	char line[512];
+
+	if (n > 32) n = 32;
+	if (BotCTFCarryingFlag(bs)) dest = BotTeam(bs) == TEAM_RED ? &ctf_redflag : &ctf_blueflag;
+	else dest = base == TEAM_RED ? &ctf_redflag : &ctf_blueflag;
+	if (!bs->areanum || !dest->areanum) return -1;
+	for (i = 0; i < n; i++) {
+		t1 = trap_AAS_AreaTravelTimeToGoalArea(bs->areanum, bs->origin, ways[i].areanum, TFL_DEFAULT);
+		t2 = trap_AAS_AreaTravelTimeToGoalArea(ways[i].areanum, ways[i].origin, dest->areanum, TFL_DEFAULT);
+		tm[i] = t1 > 0 && t2 > 0 ? (t1 + t2) / 100.0f : -1;
+		if (tm[i] >= 0 && tm[i] < fastest) fastest = tm[i];
+	}
+	for (i = 0; i < n; i++) cost[i] = tm[i];
+	for (k = 0; k < IGW_EVENTS; k++) {	/* danger: each event on its nearest way */
+		age = now - igw_ev[k].t;
+		if (!igw_ev[k].t || age < 0 || age > mem || igw_ev[k].team != BotTeam(bs)) continue;
+		w = (igw_ev[k].kind == 2 ? LibVarValue("ig_waydeath", "3") : LibVarValue("ig_waysight", "1.5")) * (1 - age / mem);
+		for (i = 0, nearest = -1; i < n; i++)
+			if (Distance(igw_ev[k].p, ways[i].origin) < near && (nearest < 0 || Distance(igw_ev[k].p, ways[i].origin) < Distance(igw_ev[k].p, ways[nearest].origin))) nearest = i;
+		if (nearest >= 0) cost[nearest] += w;
+	}
+	for (k = 0; k < maxclients && k < MAX_CLIENTS; k++) {	/* crowding */
+		bot_state_t *m = botstates[k];
+		if (!m || !m->inuse || k == c || !BotSameTeam(bs, k) || !m->altroutegoal.areanum || m->reachedaltroutegoal_time) continue;
+		for (i = 0; i < n; i++) if (Distance(m->altroutegoal.origin, ways[i].origin) < 64) cost[i] += LibVarValue("ig_waycrowd", "1");
+	}
+	line[0] = 0;
+	for (i = 0; i < n; i++) {
+		if (tm[i] < 0 || tm[i] > fastest + LibVarValue("ig_wayextra", "3")) continue;
+		/* the lean: a fixed draw per bot, way and map */
+		cost[i] += LibVarValue("ig_waylean", "1") * (2 * (((c * 7919 + i * 104729 + (int) ways[i].origin[0]) & 1023) / 1023.0f) - 1);
+		if (cost[i] < best) { best = cost[i]; pick = i; }
+		if (strlen(line) < sizeof(line) - 24) Q_strcat(line, sizeof(line), va(" %d:%.1f/%.1f", i, tm[i], cost[i]));
+	}
+	if (LibVarValue("ig_routelog", "0"))
+		BotAI_Print(PRT_MESSAGE, "igwaypick %d %.1f %s way %d%s%s\n", c, now, BotCTFCarryingFlag(bs) ? "carry" : bs->ltgtype == LTG_GETFLAG ? "attack" : "other",
+			pick, pick >= 0 && (trap_AAS_PointContents(ways[pick].origin) & CONTENTS_WATER) ? " (water)" : "", line);
+	return pick;
 }
