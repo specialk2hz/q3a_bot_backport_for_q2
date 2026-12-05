@@ -104,6 +104,8 @@ void IG_GuardView(bot_state_t *bs);
 const char *IG_GuardState(int client);
 int  IG_Prefire(bot_state_t *bs, int weapon, float projspeed, int enemy, const vec3_t enemyorg, const vec3_t enemyvel, vec3_t aim);	/* pre-fire at our stand (ig_prefire) */
 int  IG_PrefireHold(bot_state_t *bs);
+int  IG_AltRoutesUse(void);	/* two-flag CTF's alternate routes (ig_altroutes): ai_ig_route.c */
+void IG_RouteThink(bot_state_t *bs);	/* run log (ig_routelog) */
 int  IG_PrefireDrillNoItems(bot_state_t *bs);	/* the pre-fire drill (ig_prefiredrill): ai_ig_guard.c */
 int  IG_FCChaseEnemy(bot_state_t *bs);	/* chasing the enemy carrier (ig_fcchase): ai_ig_fcchase.c */
 int  IG_FCChaseNoItems(bot_state_t *bs);

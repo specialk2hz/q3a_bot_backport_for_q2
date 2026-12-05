@@ -339,6 +339,8 @@ void IG_RolesThink(bot_state_t *bs)
 			bs->teamgoal_time = now + CTF_GETFLAG_TIME;
 			bs->ordered = true;
 			bs->decisionmaker = c;
+			bs->altroutegoal.areanum = 0;
+			BotGetAlternateRouteGoal(bs, BotOppositeTeam(bs));	/* as the stock get-flag order: a route (ig_altroutes 2) */
 		}
 		break;
 	case IGR_MID:

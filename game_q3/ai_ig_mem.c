@@ -171,6 +171,7 @@ void IG_MemSee(bot_state_t *bs)
 	if (c < 0 || c >= MAX_CLIENTS) return;
 	IG_ArmErrThink(bs);	/* (diagnostic, ig_armerrlog: ai_ig_arm.c) */
 	IG_ChaseLog(bs);	/* (diagnostic, ig_chaselog: below) */
+	IG_RouteThink(bs);	/* (ig_routelog: ai_ig_route.c) */
 	if (!LibVarValue("ig_memsee", "0")) return;
 	m = IG_Mem(c);
 	for (i = 0; i < m->enemies.num; i++)	/* a new map's clock: what was seen before it is gone */

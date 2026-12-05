@@ -5119,6 +5119,8 @@ int BotGetAlternateRouteGoal(bot_state_t *bs, int base) {
 	bot_goal_t *goal;
 	int numaltroutegoals, rnd;
 
+	if (!IG_AltRoutesUse()) return false;	// IG: two-flag CTF's routes are used only with ig_altroutes 2
+
 	if (base == TEAM_RED) {
 		altroutegoals = red_altroutegoals;
 		numaltroutegoals = red_numaltroutegoals;
