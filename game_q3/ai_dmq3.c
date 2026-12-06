@@ -2249,7 +2249,7 @@ int BotWantsToRetreat(bot_state_t *bs) {
 	//
 	if (IG_FCChaseRun(bs)) return true;	/* IG: the chase run after the enemy carrier goes through the retreat node (ig_fcchase) */
 	if (IG_ArmRun(bs)) return true;	/* IG: B2, unarmed bots run (ig_arm) */
-	if (IG_TaskFocus(bs)) return true;	/* IG: returners keep to the task against anyone but the carrier (ig_taskfocus) */
+	if (IG_TaskFocus(bs) || IG_QuadRun(bs)) return true;	/* (a quad run moves on while shooting, ig_quad) */	/* IG: returners keep to the task against anyone but the carrier (ig_taskfocus) */
 	if (bs->enemy >= 0) {
 		BotEntityInfo(bs->enemy, &entinfo);
 		// if the enemy is carrying a flag
@@ -2278,7 +2278,7 @@ int BotWantsToChase(bot_state_t *bs) {
 	aas_entityinfo_t entinfo;
 
 	if (IG_ArmUnarmed(bs)) return false;	/* IG: B2, unarmed bots never chase (ig_arm) */
-	if (IG_TaskFocus(bs)) return false;	/* IG: nor returners anyone but the carrier (ig_taskfocus) */
+	if (IG_TaskFocus(bs) || IG_QuadRun(bs)) return false;	/* IG: nor returners anyone but the carrier (ig_taskfocus) */
 	if (gametype == GT_CTF) {
 		//never chase when carrying a CTF flag
 		if (BotCTFCarryingFlag(bs))
@@ -4477,6 +4477,10 @@ void BotAIBlocked(bot_state_t *bs, bot_moveresult_t *moveresult, int activate) {
 	}
 	// get info for the entity that is blocking the bot
 	BotEntityInfo(moveresult->blockentity, &entinfo);
+	if (LibVarValue("ig_blocklog", "0"))	/* IG: what blocks bots, where */
+		BotAI_Print(PRT_MESSAGE, "igblock %d %.1f at %.0f %.0f %.0f ent %d type %d model %d at %.0f %.0f %.0f ang %.0f movedir %.2f %.2f\n", bs->client, FloatTime(),
+			bs->origin[0], bs->origin[1], bs->origin[2], moveresult->blockentity, entinfo.type, entinfo.modelindex,
+			entinfo.origin[0], entinfo.origin[1], entinfo.origin[2], entinfo.angles[1], moveresult->movedir[0], moveresult->movedir[1]);
 #ifdef OBSTACLEDEBUG
 	ClientName(bs->client, netname, sizeof(netname));
 	BotAI_Print(PRT_MESSAGE, "%s: I'm blocked by model %d\n", netname, entinfo.modelindex);
@@ -4506,6 +4510,7 @@ void BotAIBlocked(bot_state_t *bs, bot_moveresult_t *moveresult, int activate) {
 			BotEnableActivateGoalAreas(&activategoal, true);
 		}
 	}
+	if (IG_DoorRound(bs, &entinfo, moveresult->movedir)) return;	/* IG: round a rotating door's slab, not into it (ig_doorround) */
 	// just some basic dynamic obstacle avoidance code
 	hordir[0] = moveresult->movedir[0];
 	hordir[1] = moveresult->movedir[1];

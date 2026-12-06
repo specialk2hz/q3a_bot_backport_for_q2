@@ -80,7 +80,7 @@ static float igrun_check[2];
 
 static int IG_RunnerTT(bot_state_t *m, bot_goal_t *theirs)
 {
-	if (!m || !m->inuse || BotIsDead(m) || BotCTFCarryingFlag(m) || m->ltgtype != LTG_GETFLAG || m->areanum <= 0) return -1;
+	if (!m || !m->inuse || BotIsDead(m) || BotCTFCarryingFlag(m) || m->ltgtype != LTG_GETFLAG || m->areanum <= 0 || IG_QuadHolding(m)) return -1;	/* (the quad holder fights, ig_quad) */
 	return trap_AAS_AreaTravelTimeToGoalArea(m->areanum, m->origin, theirs->areanum, TFL_DEFAULT);
 }
 
@@ -116,7 +116,7 @@ int IG_GrabAndGo(bot_state_t *bs)
 	bot_goal_t *theirs;
 	int tt, runner;
 
-	if (gametype != GT_CTF || !LibVarValue("ig_grabgo", "0") || BotCTFCarryingFlag(bs)) return 0;
+	if (gametype != GT_CTF || !LibVarValue("ig_grabgo", "0") || BotCTFCarryingFlag(bs) || IG_QuadHolding(bs)) return 0;	/* (the quad holder fights its way in, ig_quad) */
 	if (bs->ltgtype != LTG_GETFLAG && bs->ltgtype != LTG_ATTACKENEMYBASE) return 0;
 	if ((BotTeam(bs) == TEAM_RED ? bs->blueflagstatus : bs->redflagstatus) != 0) return 0;	/* their flag not home */
 	theirs = BotTeam(bs) == TEAM_RED ? &ctf_blueflag : &ctf_redflag;
