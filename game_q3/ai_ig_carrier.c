@@ -388,6 +388,17 @@ int IG_ReturnDropped(bot_state_t *bs, bot_goal_t *goal)
 	if (!IG_DroppedItemGoal(BotTeam(bs) == TEAM_RED ? "item_flag_team1" : "item_flag_team2", goal)) return 0;
 	tt = trap_AAS_AreaTravelTimeToGoalArea(bs->areanum, bs->origin, goal->areanum, bs->tfl);
 	if (tt <= 0 || tt > LibVarValue("ig_returnclose", "5") * 100) return 0;
+	if (c >= 0 && c < MAX_CLIENTS && LibVarValue("ig_droppednow", "0")) {	/* at it 2 s and not touched: not there, leave it 10 s */
+		static float near[MAX_CLIENTS], skip[MAX_CLIENTS];
+		float now = FloatTime();
+		vec3_t d;
+		if (now < skip[c] && now > skip[c] - 11) return 0;
+		VectorSubtract(goal->origin, bs->origin, d);
+		d[2] = 0;
+		if (VectorLength(d) > 48) near[c] = 0;
+		else if (!near[c] || now < near[c]) near[c] = now;
+		else if (now - near[c] > 2) { near[c] = 0; skip[c] = now + 10; return 0; }
+	}
 	if (c >= 0 && c < MAX_CLIENTS) igr_state[c] = 1;
 	return 1;
 }
@@ -477,4 +488,33 @@ const char *IG_ReturnState(int client)
 	if (client < 0 || client >= MAX_CLIENTS) return NULL;
 	return igr_state[client] == 1 ? "return: dropped flag" : igr_state[client] == 2 ? "hunt: carrier last seen" :
 		igr_state[client] == 3 ? "search: their base" : igr_state[client] == 4 ? "wait: their base" : NULL;
+}
+
+/* A carrier's item detour gone wrong (libvar ig_fcdetour, off; Billy, 2026-12-06: the carrier went down the ramp, then
+ * back toward their base). A carrier takes items within 0.5 s (stock), but on q2ctf1 the shards beside the middle
+ * corridor share a long area with it: "1 away" by the route, the bot ran on past them and kept going for the shard
+ * with home ever farther -- 9 of 19 carrier turn-backs in 3 matches (after the hook rule, ig_planfcback). Dropped when
+ * the item is more than ig_fcdetour (100, in 1/100 s) away, or home is more than 1.5 x that farther than when the detour
+ * began. Not within 3 s of home (the standoff's re-arming there) */
+int IG_CarrierDetourOff(bot_state_t *bs, bot_goal_t *goal)
+{
+	static int num[MAX_CLIENTS], home0[MAX_CLIENTS];
+	static float since[MAX_CLIENTS];
+	int c = bs->client, home, tt;
+	float lim = LibVarValue("ig_fcdetour", "0"), now = FloatTime();
+	bot_goal_t *own;
+
+	if (lim <= 0 || c < 0 || c >= MAX_CLIENTS || gametype != GT_CTF || !BotCTFCarryingFlag(bs) || bs->areanum <= 0 || goal->areanum <= 0) return 0;
+	own = BotTeam(bs) == TEAM_RED ? &ctf_redflag : &ctf_blueflag;
+	if (own->areanum <= 0) return 0;
+	home = trap_AAS_AreaTravelTimeToGoalArea(bs->areanum, bs->origin, own->areanum, bs->tfl);
+	if (home <= 300) return 0;
+	if (num[c] != goal->number || now < since[c] || now - since[c] > 15) { num[c] = goal->number; since[c] = now; home0[c] = home; }
+	tt = trap_AAS_AreaTravelTimeToGoalArea(bs->areanum, bs->origin, goal->areanum, bs->tfl);
+	if ((tt > 0 && tt <= lim) && home <= home0[c] + 1.5f * lim) return 0;
+	if (LibVarValue("ig_fcdetourlog", "0"))
+		BotAI_Print(PRT_MESSAGE, "igfcdetour %d %.1f item tt %d home %d (was %d) dropped\n", c, now, tt, home, home0[c]);
+	num[c] = -1;
+	trap_BotSetAvoidGoalTime(bs->gs, goal->number, 10);
+	return 1;
 }

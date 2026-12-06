@@ -111,6 +111,15 @@ static void IGS_Doing(bot_state_t *bs, char *out, int size)
 	}
 }
 
+/* the chase line's first part, for the standstill watch (ai_ig_still.c) */
+void IG_StatusText(bot_state_t *bs, char *out, int size)
+{
+	char doing[64];
+
+	IGS_Doing(bs, doing, sizeof(doing));
+	Com_sprintf(out, size, "%s%s%s%s", IGS_Role(bs), IGS_Task(bs), doing[0] ? " > " : "", doing);
+}
+
 void IG_BrainStatus(bot_state_t *bs)
 {
 	static char last[MAX_CLIENTS][128];

@@ -246,6 +246,12 @@ int IG_QuadGoal(bot_state_t *bs, bot_goal_t *goal)
 						bs->ainode == AINode_Battle_Fight ? "fight" : bs->ainode == AINode_Battle_NBG ? "fight-item" : bs->ainode == AINode_Battle_Chase ? "chase" : "other"));
 				}
 			}
+			if (Distance(bs->origin, igq.goal.origin) < 40) {	/* on the spot and no quad: it is gone (Grunt stood there 12 s) */
+				igq.gone[t] = now;
+				IGQ_Log(bs, "run: on the spot, gone");
+				igq.runner[t] = -1;
+				return 0;
+			}
 			if (igq.gone[t] > igq.up[t] && igq.gone[t] > igq.rununtil[t] - 30 && Distance(bs->origin, igq.goal.origin) < 400) {
 				IGQ_Log(bs, "run: gone when it got there");
 				igq.runner[t] = -1;

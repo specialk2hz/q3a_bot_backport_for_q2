@@ -2046,6 +2046,12 @@ int IG_DroppedItemGoal(const char *classname, struct bot_goal_s *goal)
 		memset(goal, 0, sizeof(*goal));
 		VectorCopy(li->goalorigin, goal->origin);
 		goal->areanum = li->goalareanum;
+		/* where it lies now (ig_droppednow): the level item's spot is where it was first seen, maybe still falling --
+		 * returners stood on that spot 9 s and more, the flag not there (Billy, 2026-12-06: two bots stuck in red base) */
+		if (LibVarValue("ig_droppednow", "0")) {
+			int a = AAS_PointAreaNum(ent.origin);
+			if (a > 0 && AAS_AreaReachability(a)) { VectorCopy(ent.origin, goal->origin); goal->areanum = a; }
+		}
 		VectorCopy(ii->mins, goal->mins);
 		VectorCopy(ii->maxs, goal->maxs);
 		goal->entitynum = li->entitynum;

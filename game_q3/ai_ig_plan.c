@@ -41,6 +41,7 @@ of the License, or (at your option) any later version.
 #include "inv.h"				/* INVENTORY_HEALTH: the fall price */
 #include "../botlib/be_ig_hook.h"
 
+int AAS_Swimming(vec3_t origin);
 int AAS_AreaRouteToGoalArea(int areanum, vec3_t origin, int goalareanum, int travelflags, int *traveltime, int *reachnum);
 void AAS_ReachabilityFromNum(int num, struct aas_reachability_s *reach);
 int AAS_AreaTravelTimeToGoalArea(int areanum, vec3_t origin, int goalareanum, int travelflags);
@@ -1535,7 +1536,28 @@ int IG_Plan(bot_state_t *bs, bot_goal_t *goal, bot_moveresult_t *mr)
 		if (bs->cur_ps.velocity[2] < -150 || (LibVarValue("ig_planladderair", "1") && (mt == TRAVEL_WALKOFFLEDGE || mt == TRAVEL_JUMP)))
 			hookonly = 0;
 	}
-	if (planwater && (AAS_PointContents(bs->origin) & CONTENTS_WATER)) hookonly = 1;
+	if (planwater && ((AAS_PointContents(bs->origin) & CONTENTS_WATER) || (LibVarValue("ig_planwaterstall", "0") && AAS_Swimming(bs->origin)))) {
+		/* (afloat at the surface, the origin just above the water, counts: the stall below was all such)
+		 * stalled in water (libvar ig_planwaterstall, off; Billy, 2026-12-06: bots stuck): within 32 units for that many
+		 * seconds, the stock swim for 2 s -- on q2ctf1's middle pool ledge the water hooks pinned bots to the ceiling,
+		 * let go and fired again, 12-18 s at 0 u/s (6 matches: 10 stalls; none with the planner off) */
+		static float wslow[MAX_CLIENTS], wfree[MAX_CLIENTS];
+		static vec3_t wat[MAX_CLIENTS];
+		float ws = LibVarValue("ig_planwaterstall", "0"), now = FloatTime();
+		if (ws > 0) {
+			if (now < wfree[c] && now > wfree[c] - 3) return 0;
+			/* by place, not speed: afloat, the bots bobbed at 0-57 u/s */
+			if (Distance(bs->origin, wat[c]) >= 32 || now < wslow[c]) { wslow[c] = now; VectorCopy(bs->origin, wat[c]); }
+			else if (now - wslow[c] > ws) {
+				wslow[c] = now; wfree[c] = now + 2;
+				if (igp_state[c].hookout) trap_EA_Command(c, LibVarGetString("cmd_grappleoff"));
+				igp_state[c].hookout = 0; igp_state[c].active = 0;
+				BotAI_Print(PRT_MESSAGE, "ig: water stall %d at %.0f %.0f %.0f: the stock swim 2 s\n", c, bs->origin[0], bs->origin[1], bs->origin[2]);
+				return 0;
+			}
+		}
+		hookonly = 1;
+	}
 	if (planwater && !hookonly) {
 		int mt = mr->traveltype & TRAVELTYPE_MASK;
 		if (mt == TRAVEL_SWIM || mt == TRAVEL_WATERJUMP || mt == TRAVEL_LADDER) hookonly = 1;
@@ -1839,11 +1861,28 @@ int IG_Plan(bot_state_t *bs, bot_goal_t *goal, bot_moveresult_t *mr)
 	}
 #undef OPT
 
+	/* no hooks away from home for a carrier (libvar ig_planfcback, off; Billy, 2026-12-06: the carrier went down the
+	 * ramp, then back toward their base): the score reads where a 1-2 s simulation ends, speed counting for a lot, and
+	 * fast hooks the wrong way won -- 14 of 35 carrier turn-backs in 3 q2ctf1 matches were hooks of 400+ units away
+	 * from home (a 915-unit ceiling hook took one 1100 units back), most of the rest item detours flown the same way.
+	 * More than 3 s from home (the standoff roams nearer), a hook whose simulation ends with home more than
+	 * ig_planfcback (in 1/100 s) farther than now is out */
+	int fcarea = 0, fcnow = 0;
+	float fcback = LibVarValue("ig_planfcback", "0");
+	if (fcback > 0 && gametype == GT_CTF && BotCTFCarryingFlag(bs)) {
+		bot_goal_t *own = BotTeam(bs) == TEAM_RED ? &ctf_redflag : &ctf_blueflag;
+		int sa = AAS_PointAreaNum(bs->origin);
+		if (own->areanum > 0 && sa > 0 && (fcnow = AAS_AreaTravelTimeToGoalArea(sa, bs->origin, own->areanum, x.tfl)) > 300) fcarea = own->areanum;
+	}
 	for (i = 0; i < n; i++) {
 		vec3_t keepview;
 
 		VectorCopy(x.lastview, keepview);
 		IGX_Simulate(&x, &opts[i]);
+		if (fcarea && opts[i].ok && (opts[i].kind == PO_SLING || opts[i].kind == PO_FIRE)) {
+			int ea = AAS_PointAreaNum(opts[i].endorg), ett = ea == fcarea ? 1 : ea > 0 ? AAS_AreaTravelTimeToGoalArea(ea, opts[i].endorg, fcarea, x.tfl) : 0;
+			if (ett <= 0 || ett > fcnow + fcback) opts[i].ok = 0;
+		}
 		VectorCopy(keepview, x.lastview);
 		/* water or a ladder: "run" is the stock swim or climb, which the
 		 * simulation does not fly -- priced by the route's own time from here */

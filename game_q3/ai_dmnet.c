@@ -1727,6 +1727,7 @@ int AINode_Seek_NBG(bot_state_t *bs) {
 		BotChooseWeapon(bs);
 		bs->nbg_time = 0;
 	}
+	else if (IG_CarrierDetourOff(bs, &goal)) bs->nbg_time = 0;	/* IG: a carrier's item detour gone wrong (ig_fcdetour) */
 	//
 	if (bs->nbg_time < FloatTime()) {
 		//pop the current goal from the stack
@@ -1889,7 +1890,7 @@ int AINode_Seek_LTG(bot_state_t *bs)
 	//
 	BotTeamGoals(bs, false);
 	//get the current long term goal
-	if (!BotLongTermGoal(bs, bs->tfl, false, &goal)) {
+	if (!IG_StillGoal(bs, BotLongTermGoal(bs, bs->tfl, false, &goal), &goal)) {	/* IG: the standstill watch keeps the goal (ig_stilllog) */
 		return true;
 	}
 	//check for nearby goals periodicly
@@ -2606,6 +2607,7 @@ int AINode_Battle_NBG(bot_state_t *bs) {
 	else if (BotReachedGoal(bs, &goal)) {
 		bs->nbg_time = 0;
 	}
+	else if (IG_CarrierDetourOff(bs, &goal)) bs->nbg_time = 0;	/* IG: a carrier's item detour gone wrong (ig_fcdetour) */
 	//
 	if (bs->nbg_time < FloatTime()) {
 		//pop the current goal from the stack
