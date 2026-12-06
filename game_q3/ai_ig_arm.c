@@ -504,6 +504,15 @@ int IG_ArmUpWanted(bot_state_t *bs)
 	MEM(c)->need[IGN_FIT] = !IG_ArmFit(bs) || IG_StackNeed(bs);	/* (an attacker's armour, ig_stack) */
 	need = MEM(c)->need[IGN_WEAPON] || MEM(c)->need[IGN_FIT];
 	IG_MemLog(c);
+	if (LibVarValue("ig_armraildebug", "0") && !INV(INVENTORY_RAILGUN) && IG_ArmAtBase(bs)) {	/* why no railgun trip, once a second */
+		static float last[MAX_CLIENTS];
+		if (now - last[c] >= 1 || now < last[c]) {
+			last[c] = now;
+			BotAI_Print(PRT_MESSAGE, "igrail %d role %d ltg %d railwant %d needw %d needf %d errand %d kind %d look %.1f cool %.1f rockets %d hp %d ar %d\n", c, IG_Role(c), bs->ltgtype,
+				MEM(c)->railwant, MEM(c)->need[IGN_WEAPON] != 0, MEM(c)->need[IGN_FIT] != 0, MEM(c)->nerrands, ONERRAND(c) ? (int) ERR(c).kind : -1, MEM(c)->nextlook - now, MEM(c)->cool - now,
+				INV(INVENTORY_ROCKETS), INV(INVENTORY_HEALTH), INV(INVENTORY_ARMOR));
+		}
+	}
 	if (ONERRAND(c) && ERR(c).kind != IGE_REARM) {	/* the top-up detour: till its item is reached, or 15 s */
 		/* (the railgun trip goes on through a scratch: it gives way only when unarmed or badly hurt) */
 		if (need && (ERR(c).kind != IGE_RAIL || !IG_ArmArmed(bs) || INV(INVENTORY_HEALTH) + INV(INVENTORY_ARMOR) < 50)) {	/* hurt or out of ammo on the way: a real arm-up now */
@@ -544,12 +553,20 @@ int IG_ArmUpWanted(bot_state_t *bs)
 			/* the base's rocket launcher before all of them, within ig_armtopdist */
 			if (LibVarValue("ig_armdetour", "1")) {	/* by detour, anywhere (above IG_ArmTaskGoal) */
 				rl = IG_ArmDetourChoose(bs, IG_ArmWantRLAny, -1);
-				if (!rl) rl = IG_ArmDetourChoose(bs, IG_ArmWantAmmo, -1);
+				/* the railgun before the ammo top-up (libvar ig_armrailfirst, off; Billy, 2026-12-06: bots no longer went
+				 * for the railgun -- q2ctf1, 3 x 10 min: 304 rocket top-ups at base against 13 railgun trips, rockets under 20
+				 * all the time and the ammo first), unless rockets are under ig_armrailrockets (10) */
+				railitem = 0;
+				if (!rl && LibVarValue("ig_armrailfirst", "0") && !LibVarValue("ig_armrailopt", "0") &&
+					(!INV(INVENTORY_ROCKETLAUNCHER) || INV(INVENTORY_ROCKETS) >= LibVarValue("ig_armrailrockets", "10")))
+					railitem = IG_ArmChooseC(bs->gs, bs->origin, bs->tfl, IG_ArmWantRail, bs, (int)(LibVarValue("ig_armrailtt", "0") * 100), LibVarValue("ig_armraildist", "1200"));
+				if (!rl && !railitem) rl = IG_ArmDetourChoose(bs, IG_ArmWantAmmo, -1);
 				/* the second weapon, optional (libvar ig_armrailopt, 0 -- off; the 2026-12-01 design): the railgun
 				 * taken when its detour is small -- ig_armrailattack (5) s -- or the task values it: a defender's
 				 * ig_armraildefend (15) s. Benched off (q2ctf1, 24 x 10 min): railgun pickups 9.7 -> 6.9 / 10 min,
 				 * stuck kills 3 -> 14, the trips from mid-map taking the pipes. Waits on the pipe routes. */
-				if (LibVarValue("ig_armrailopt", "0"))
+				if (railitem) ;
+				else if (LibVarValue("ig_armrailopt", "0"))
 					railitem = !rl && IG_ArmDetourChoose(bs, IG_ArmWantRailAny,
 						(int) (100 * (bs->ltgtype == LTG_DEFENDKEYAREA ? LibVarValue("ig_armraildefend", "15") : LibVarValue("ig_armrailattack", "5"))));
 				else
@@ -580,6 +597,24 @@ int IG_ArmUpWanted(bot_state_t *bs)
 			memset(igel_node[c], 0, sizeof(igel_node[c])); igel_arrive[c] = 0;
 			igel_tt0[c] = bs->areanum > 0 ? trap_AAS_AreaTravelTimeToGoalArea(bs->areanum, bs->origin, ERR(c).goal.areanum, bs->tfl) : -1;
 			return 1;
+		}
+		/* the railgun trip with a power weapon in hand, though armour or health are still wanted (ig_armrailfirst):
+		 * the trip below starts only when nothing is needed, which at the base hardly ever came (q2ctf1, 3 x 10 min:
+		 * 28 looks, against 2268 railgun prices in arm-ups -- 89% past their reach, the railgun 8-10 s from a base) */
+		if (LibVarValue("ig_armrailfirst", "0") && !LibVarValue("ig_armrailopt", "0") && IG_ArmArmed(bs) && now >= MEM(c)->nextlook) {
+			MEM(c)->nextlook = now + 0.5f;
+			if (IG_ArmChooseC(bs->gs, bs->origin, bs->tfl, IG_ArmWantRail, bs, (int)(LibVarValue("ig_armrailtt", "0") * 100), LibVarValue("ig_armraildist", "1200"))) {
+				MEM(c)->nerrands = 1;
+				ERR(c).kind = IGE_RAIL;
+				ERR(c).got = 0;
+				trap_BotGetTopGoal(bs->gs, &ERR(c).goal);
+				IG_ArmGoalLog(bs, "rail");
+				ERR(c).since = now;
+				ERR(c).deadline = now + 25;
+				memset(igel_node[c], 0, sizeof(igel_node[c])); igel_arrive[c] = 0;
+				igel_tt0[c] = bs->areanum > 0 ? trap_AAS_AreaTravelTimeToGoalArea(bs->areanum, bs->origin, ERR(c).goal.areanum, bs->tfl) : -1;
+				return 1;
+			}
 		}
 		if (now < MEM(c)->cool) return 0;
 		MEM(c)->nerrands = 1;

@@ -11,7 +11,8 @@ of the License, or (at your option) any later version.
  * A defender (role Defense, or a bot on the second defender's job) that sees an enemy carrying our flag (in its view,
  * ig_fclockfov 120 deg, nothing in the way) locks on to that player. While locked: no other enemy (BotFindEnemy), the
  * carrier chase (ig_fcchase) armed or not, no item detours, no arm-up or other errand; out of sight, it runs to where
- * it last saw the carrier, then on toward their flag stand (where the carrier is going), and looks again. The lock
+ * it last saw the carrier (till level with that spot, or ig_fclocklast 5 s), then searches their base's hiding spots as
+ * returners do (else their stand), and looks again. The lock
  * ends when our flag is no longer carried (the carrier killed -- the flag dropped -- or it captured) or the defender
  * dies. ig_fclockteam 1/2: one team only; ig_fclocklog 1 logs lock, lost sight, end (igfclock). */
 
@@ -118,14 +119,23 @@ int IG_FCLockGoal(bot_state_t *bs, bot_goal_t *goal)
 
 	if (!IG_FCLocked(bs)) return 0;
 	if (IG_FCChaseGoal(bs, goal)) return 1;
-	if (!igl[c].reached && Distance(bs->origin, igl[c].where) < 96) {
-		igl[c].reached = 1;
-		IGL_Log(bs, "lost sight: on to their stand");
+	area = BotPointAreaNum(igl[c].where);
+	if (!igl[c].reached) {
+		vec3_t d;
+		VectorSubtract(igl[c].where, bs->origin, d);
+		d[2] = 0;
+		/* there: level with it (Billy, 27914: a defender stood still under a carrier last seen in the air -- the 3D
+		 * distance never came under 96), in its area, or ig_fclocklast (5) s since the sighting */
+		if (VectorLength(d) < 96 || area <= 0 || bs->areanum == area || FloatTime() - igl[c].seen > LibVarValue("ig_fclocklast", "5")) {
+			igl[c].reached = 1;
+			IGL_Log(bs, "lost sight: searching their base");
+		}
 	}
-	if (!igl[c].reached && (area = BotPointAreaNum(igl[c].where)) > 0) {
+	if (!igl[c].reached) {
 		IGL_Point(goal, igl[c].where, area);
 		return 1;
 	}
+	if (IG_SearchGoal(bs, goal)) return 1;	/* their carrier's hiding spots, as returners search (ig_returns) */
 	theirs = BotTeam(bs) == TEAM_RED ? &ctf_blueflag : &ctf_redflag;
 	if (!theirs->areanum) return 0;
 	IGL_Point(goal, theirs->origin, theirs->areanum);

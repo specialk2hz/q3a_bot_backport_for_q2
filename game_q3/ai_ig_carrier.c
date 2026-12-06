@@ -434,7 +434,7 @@ int IG_SearchGoal(bot_state_t *bs, bot_goal_t *goal)
 	float now = FloatTime(), score, bestscore = 0;
 
 	if (gametype != GT_CTF || !LibVarValue("ig_returns", "0") || BotCTFCarryingFlag(bs) || c < 0 || c >= MAX_CLIENTS) return 0;
-	if (!((bs->ltgtype == LTG_RETURNFLAG || IG_Job(c) == IGJ_CUTOFF) && IG_OurFlagCarried(bs)) && IG_Job(c) != IGJ_WAIT) { igs[c].spot = -1; return 0; }	/* (ig_rolejobs: a cut-off with no intercept searches; an attacker waits there) */
+	if (!((bs->ltgtype == LTG_RETURNFLAG || IG_Job(c) == IGJ_CUTOFF || IG_FCLocked(bs)) && IG_OurFlagCarried(bs)) && IG_Job(c) != IGJ_WAIT) {	/* (a defender locked on to the carrier searches too, ig_fclock) */ igs[c].spot = -1; return 0; }	/* (ig_rolejobs: a cut-off with no intercept searches; an attacker waits there) */
 	t = BotTeam(bs) == TEAM_RED ? 1 : 0;	/* their team's index */
 	own = t == 0 ? &ctf_redflag : &ctf_blueflag;	/* (their stand, as the hold's spots are built from a team's own) */
 	their = t == 0 ? &ctf_blueflag : &ctf_redflag;
