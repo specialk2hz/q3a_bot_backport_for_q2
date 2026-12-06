@@ -96,7 +96,7 @@ const char *IG_RoleName(int role);
 void IG_RolesThink(bot_state_t *bs);
 int  IG_MidGoal(bot_state_t *bs, bot_goal_t *goal);
 /* role jobs (ig_rolejobs): ai_ig_roles.c */
-enum { IGJ_NONE, IGJ_ESCORT, IGJ_CUTOFF, IGJ_RETURN, IGJ_WAIT };
+enum { IGJ_NONE, IGJ_ESCORT, IGJ_CUTOFF, IGJ_RETURN, IGJ_WAIT, IGJ_HELPDEF };
 int  IG_Job(int client);
 int  IG_JobGoal(bot_state_t *bs, bot_goal_t *goal);
 int  IG_GuardGoal(bot_state_t *bs, bot_goal_t *goal);	/* the defender's guard spots (ig_guard): ai_ig_guard.c */

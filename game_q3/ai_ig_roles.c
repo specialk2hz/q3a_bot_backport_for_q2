@@ -247,6 +247,85 @@ static void IG_SetTask(bot_state_t *bs, int ltg, float time)
 	bs->owndecision_time = now + 5;	/* (the stock CTF choices -- escort, return -- wait) */
 }
 
+/* The second defender (ig_basehelp; Billy, 2026-12-05: one defender alone while our base fills up): our flag on its
+ * stand and ig_basehelpmin (2) or more different enemies seen in our base by the team within the last ig_basehelpmem
+ * (3) s -- what its bots saw themselves (each bot's memory, ai_ig_mem.c), as a defender calling it out would -- one
+ * bot comes home to defend: the midfielder nearest our flag, or with no midfielder the nearest attacker
+ * (ig_basehelpattack, 1) not in their base. It stays ig_basehelphold (10) s after the last such sighting; our flag
+ * taken, the usual jobs (cut off, return) follow. ig_basehelpteam 1/2: one team only. */
+static int IG_InTheirBase(bot_state_t *bs, const vec3_t point)
+{
+	bot_goal_t *their = BotTeam(bs) == TEAM_RED ? &ctf_blueflag : &ctf_redflag;
+	int area = BotPointAreaNum((float *) point), tt;
+
+	if (area <= 0 || !their->areanum) return 0;
+	tt = trap_AAS_AreaTravelTimeToGoalArea(area, (float *) point, their->areanum, TFL_DEFAULT);
+	return tt > 0 && tt <= LibVarValue("ig_basetime", "4") * 100;
+}
+
+static float ighelp_until[2], ighelp_check[2];
+static int ighelp_who[2] = {-1, -1};
+
+static int IG_BaseHelpPressure(bot_state_t *bs)
+{
+	float now = FloatTime(), mem = LibVarValue("ig_basehelpmem", "3");
+	unsigned char seen[MAX_CLIENTS];
+	int i, k, n = 0;
+
+	memset(seen, 0, sizeof(seen));
+	for (i = 0; i < maxclients && i < MAX_CLIENTS; i++) {
+		igmem_t *m;
+		if (!botstates[i] || !botstates[i]->inuse || BotTeam(botstates[i]) != BotTeam(bs)) continue;
+		m = IG_Mem(i);
+		for (k = 0; k < m->enemies.num; k++) {
+			igm_entry_t *e = &m->enemies.entry[k];
+			if ((e->type != IGS_ENEMY && e->type != IGS_CARRIER) || now - e->when > mem || e->when > now) continue;
+			if (e->what < 0 || e->what >= MAX_CLIENTS || seen[e->what]) continue;
+			if (!IG_InOurBase(bs, e->where)) continue;
+			seen[e->what] = 1;
+			n++;
+		}
+	}
+	return n;
+}
+
+/* is this bot the team's helper? (worked out once a team a think-second) */
+static int IG_BaseHelp(bot_state_t *bs, int ourflag)
+{
+	int t = BotTeam(bs) == TEAM_RED ? 0 : 1, i, best = -1, pass;
+	float now = FloatTime(), d, bestd = 0;
+	bot_goal_t *own = t == 0 ? &ctf_redflag : &ctf_blueflag;
+
+	if (!LibVarValue("ig_basehelp", "0") || !IG_TeamOnly(bs, "ig_basehelpteam") || ourflag) { ighelp_who[t] = -1; return 0; }
+	if (now < ighelp_check[t] - 60) { ighelp_check[t] = ighelp_until[t] = 0; }	/* a new map's clock */
+	if (now - ighelp_check[t] >= 0.5f) {
+		int was = ighelp_who[t];
+		ighelp_check[t] = now;
+		if (IG_BaseHelpPressure(bs) >= LibVarValue("ig_basehelpmin", "2")) ighelp_until[t] = now + LibVarValue("ig_basehelphold", "10");
+		ighelp_who[t] = -1;
+		if (now < ighelp_until[t]) {
+			/* keep the helper while it lives; else the nearest midfielder, then attacker */
+			if (was >= 0 && botstates[was] && botstates[was]->inuse && !BotIsDead(botstates[was]) && BotTeam(botstates[was]) == BotTeam(bs) &&
+				!BotCTFCarryingFlag(botstates[was]) && igrole[was] != IGR_DEFEND) ighelp_who[t] = was;
+			for (pass = 0; ighelp_who[t] < 0 && pass < 2; pass++) {
+				if (pass == 1 && !LibVarValue("ig_basehelpattack", "1")) break;
+				for (i = 0; i < maxclients && i < MAX_CLIENTS; i++) {
+					bot_state_t *m = botstates[i];
+					if (!m || !m->inuse || BotIsDead(m) || BotTeam(m) != BotTeam(bs) || BotCTFCarryingFlag(m)) continue;
+					if (igrole[i] != (pass == 0 ? IGR_MID : IGR_ATTACK)) continue;
+					if (pass == 1 && IG_InTheirBase(m, m->origin)) continue;
+					d = Distance(m->origin, own->origin);
+					if (best < 0 || d < bestd) { best = i; bestd = d; }
+				}
+				ighelp_who[t] = best;
+			}
+			if (ighelp_who[t] != was && ighelp_who[t] >= 0 && LibVarValue("ig_basehelplog", "0"))
+				BotAI_Print(PRT_MESSAGE, "igbasehelp %d %.1f team %d helper %d role %d pressure %d\n", bs->client, now, t, ighelp_who[t], igrole[ighelp_who[t]], IG_BaseHelpPressure(bs));
+		}
+	}
+	return ighelp_who[t] == bs->client;
+}
+
 /* the job for this think; -1: leave the stock choice */
 static int IG_ChooseJob(bot_state_t *bs, int carrier, int ourflag, int theirflag)
 {
@@ -256,6 +335,7 @@ static int IG_ChooseJob(bot_state_t *bs, int carrier, int ourflag, int theirflag
 
 	if (igrole[c] == IGR_ATTACK) {
 		if (IG_OurFlagCarried(bs) && (theirflag || (LibVarValue("ig_rolechase", "0") && IG_TeamOnly(bs, "ig_chaseteam")))) return IGJ_RETURN;
+		if (IG_BaseHelp(bs, ourflag)) return IGJ_HELPDEF;
 		if (!ourflag && theirflag && carrier >= 0 && LibVarValue("ig_rolewait", "1")) return IGJ_WAIT;
 		return -1;
 	}
@@ -278,6 +358,7 @@ static int IG_ChooseJob(bot_state_t *bs, int carrier, int ourflag, int theirflag
 		}
 		return IGJ_RETURN;
 	}
+	if (IG_BaseHelp(bs, ourflag)) return IGJ_HELPDEF;
 	if (!ourflag && theirflag && carrier >= 0) {
 		BotEntityInfo(carrier, &ent);
 		if (!IG_InOurBase(bs, ent.origin)) return IGJ_ESCORT;
@@ -320,7 +401,7 @@ void IG_RolesThink(bot_state_t *bs)
 	own = t == 0 ? &ctf_redflag : &ctf_blueflag;
 	job = IG_JobsOn(bs) ? IG_ChooseJob(bs, BotTeamFlagCarrier(bs), ourflag, theirflag) : -1;
 	if (job >= 0) igjob[c] = job;
-	switch (igrole[c]) {
+	switch (job == IGJ_HELPDEF ? IGR_DEFEND : igrole[c]) {	/* the second defender: a defender's task */
 	case IGR_DEFEND:
 		if (bs->ltgtype != LTG_DEFENDKEYAREA || bs->teamgoal.areanum != own->areanum) {
 			memcpy(&bs->teamgoal, own, sizeof(bot_goal_t));
@@ -523,5 +604,6 @@ int IG_JobGoal(bot_state_t *bs, bot_goal_t *goal)
 const char *IG_JobState(int client)
 {
 	if (client < 0 || client >= MAX_CLIENTS) return NULL;
+	if (igjob[client] == IGJ_HELPDEF) return "help: our base";
 	return igjobgoal[client] == IGJ_ESCORT ? "escort: our carrier" : igjobgoal[client] == IGJ_CUTOFF ? "cut off: their carrier" : NULL;
 }
