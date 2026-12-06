@@ -106,6 +106,7 @@ int  IG_Prefire(bot_state_t *bs, int weapon, float projspeed, int enemy, const v
 int  IG_PrefireHold(bot_state_t *bs);
 int  IG_AltRoutesUse(void);	/* two-flag CTF's alternate routes (ig_altroutes): ai_ig_route.c */
 void IG_RouteThink(bot_state_t *bs);	/* run log (ig_routelog) */
+int  IG_TaskFocus(bot_state_t *bs);	/* returners keep to the task (ig_taskfocus) */
 int  IG_WaysOn(bot_state_t *bs);	/* the way by the situation (ig_altroutes 3) */
 int  IG_WayPick(bot_state_t *bs, int base, struct aas_altroutegoal_s *ways, int n);
 int  IG_PrefireDrillNoItems(bot_state_t *bs);	/* the pre-fire drill (ig_prefiredrill): ai_ig_guard.c */

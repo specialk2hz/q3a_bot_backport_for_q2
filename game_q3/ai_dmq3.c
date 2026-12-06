@@ -2249,6 +2249,7 @@ int BotWantsToRetreat(bot_state_t *bs) {
 	//
 	if (IG_FCChaseRun(bs)) return true;	/* IG: the chase run after the enemy carrier goes through the retreat node (ig_fcchase) */
 	if (IG_ArmRun(bs)) return true;	/* IG: B2, unarmed bots run (ig_arm) */
+	if (IG_TaskFocus(bs)) return true;	/* IG: returners keep to the task against anyone but the carrier (ig_taskfocus) */
 	if (bs->enemy >= 0) {
 		BotEntityInfo(bs->enemy, &entinfo);
 		// if the enemy is carrying a flag
@@ -2277,6 +2278,7 @@ int BotWantsToChase(bot_state_t *bs) {
 	aas_entityinfo_t entinfo;
 
 	if (IG_ArmUnarmed(bs)) return false;	/* IG: B2, unarmed bots never chase (ig_arm) */
+	if (IG_TaskFocus(bs)) return false;	/* IG: nor returners anyone but the carrier (ig_taskfocus) */
 	if (gametype == GT_CTF) {
 		//never chase when carrying a CTF flag
 		if (BotCTFCarryingFlag(bs))

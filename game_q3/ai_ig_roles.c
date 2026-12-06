@@ -263,6 +263,20 @@ static int IG_InTheirBase(bot_state_t *bs, const vec3_t point)
 	return tt > 0 && tt <= LibVarValue("ig_basetime", "4") * 100;
 }
 
+/* Task focus (ig_taskfocus; Billy, 2026-12-06: returners stopped to deathmatch instead of going after our flag): a bot
+ * returning our flag whose enemy is not the one carrying it keeps to its task -- the retreat node, which shoots on the
+ * way -- and never chases it. Quake III has the rule for bots getting the flag, not for returners: on q2ctf1 they spent
+ * about 10% of their time in fights, 97% of them with someone else than the carrier. ig_taskfocusteam 1/2: one team. */
+int IG_TaskFocus(bot_state_t *bs)
+{
+	aas_entityinfo_t ent;
+
+	if (gametype != GT_CTF || !LibVarValue("ig_taskfocus", "0") || !IG_TeamOnly(bs, "ig_taskfocusteam")) return 0;
+	if (bs->ltgtype != LTG_RETURNFLAG || BotCTFCarryingFlag(bs) || bs->enemy < 0) return 0;
+	BotEntityInfo(bs->enemy, &ent);
+	return ent.valid && !EntityCarriesFlag(&ent);
+}
+
 static float ighelp_until[2], ighelp_check[2];
 static int ighelp_who[2] = {-1, -1};
 
@@ -395,6 +409,20 @@ void IG_RolesThink(bot_state_t *bs)
 				BotIsDead(bs) ? "dead" : bs->ainode == AINode_Battle_Fight ? "fight" : bs->ainode == AINode_Battle_Chase ? "chase" : bs->ainode == AINode_Battle_Retreat ? "retreat" :
 				bs->ainode == AINode_Battle_NBG ? "fight-item" : bs->ainode == AINode_Seek_NBG ? "nearby" : bs->ainode == AINode_Seek_LTG ? "seek" : "other",
 				bs->ltgtype, IG_ArmArmed(bs), bs->inventory[INVENTORY_HEALTH], bs->inventory[INVENTORY_ARMOR], doing);
+		}
+	}
+	if (LibVarValue("ig_nodelog", "0") && !BotIsDead(bs)) {	/* diagnostic (2026-12-06): each second, task, AI node, enemy */
+		static float nodelogged[MAX_CLIENTS];
+		if (now - nodelogged[c] >= 1 || now < nodelogged[c]) {
+			aas_entityinfo_t en;
+			int carrier = 0;
+			char errbuf[64];
+			nodelogged[c] = now;
+			if (bs->enemy >= 0) { BotEntityInfo(bs->enemy, &en); carrier = en.valid && EntityCarriesFlag(&en); }
+			BotAI_Print(PRT_MESSAGE, "ignode %d %.1f role %d job %d ltg %d carry %d node %s enemy %d enemycarrier %d armed %d errand %d visible %d\n", c, now, igrole[c], igjob[c], bs->ltgtype,
+				BotCTFCarryingFlag(bs), bs->ainode == AINode_Battle_Fight ? "fight" : bs->ainode == AINode_Battle_Chase ? "chase" : bs->ainode == AINode_Battle_Retreat ? "retreat" :
+				bs->ainode == AINode_Battle_NBG ? "fight-item" : bs->ainode == AINode_Seek_NBG ? "nearby" : bs->ainode == AINode_Seek_LTG ? "seek" : "other",
+				bs->enemy, carrier, IG_ArmArmed(bs), IG_ArmStatus(bs, errbuf, sizeof(errbuf)) ? 1 : 0, bs->enemy >= 0 && bs->enemyvisible_time > now - 0.5f);
 		}
 	}
 	if (BotIsDead(bs) || BotCTFCarryingFlag(bs)) return;
