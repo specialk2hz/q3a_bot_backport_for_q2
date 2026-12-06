@@ -2839,7 +2839,12 @@ float BotEntityVisible(int viewer, vec3_t eye, vec3_t viewangles, float fov, int
 		waterfactor = 1.0;
 		if (trace.contents & (CONTENTS_LAVA|CONTENTS_SLIME|CONTENTS_WATER)) {
 			//if the water surface is translucent
-			if (1) {
+			// IG: Quake II's water is see-through only where the map flags its surface (SURF_TRANS33 0x10, SURF_TRANS66
+			// 0x20); q2ctf1's middle pool is opaque, yet bots above and below it saw each other and dove in to fight
+			// (Billy, 27914, 2026-12-06). ig_watersight 1: through translucent surfaces only (0: always, as stock)
+			if (LibVarValue("ig_watersightlog", "0"))
+				BotAI_Print(PRT_MESSAGE, "igwatersight %d %d flags 0x%x name %s\n", viewer, ent, trace.surface.flags, trace.surface.name);
+			if (!LibVarValue("ig_watersight", "0") || (trace.surface.flags & (0x10 | 0x20))) {
 				//trace through the water
 				contents_mask &= ~(CONTENTS_LAVA|CONTENTS_SLIME|CONTENTS_WATER);
 				BotAI_Trace(&trace, trace.endpos, NULL, NULL, end, passent, contents_mask);
