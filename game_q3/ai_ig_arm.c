@@ -66,6 +66,27 @@ int BotGetItemLongTermGoal(bot_state_t *bs, int tfl, bot_goal_t *goal);
 static void IG_ArmErrLog(bot_state_t *bs, const char *kind, const char *why, float since);
 void IG_ArmSpellLog(bot_state_t *bs, const char *why);
 static float igel_itemstart[MAX_CLIENTS];
+static float igstack_life[MAX_CLIENTS];	/* when this life's arm-up first looked (ig_stack) */
+static int IG_ArmOwnHalf(bot_state_t *bs, const vec3_t org);
+
+/* The stack (libvar ig_stack, off; Billy, 2026-12-06: flag runners went in with no armour and hardly a gun -- turtling
+ * is a worry, but that is not how a player plays). q2ctf1, 3 x 10 min: as the runner committed to their flag, 42% had no
+ * power weapon, 44% no armour (26 on average). An attacker getting their flag, still in its own half, with armour under
+ * ig_stackarmor (50), counts as not fit, so its arm-up takes armour too (the arm-up's own reach and 30 s limits) -- for
+ * the first ig_stackmax (25) s of its life only, so it never hangs about at home. */
+int IG_StackNeed(bot_state_t *bs)
+{
+	int c = bs->client;
+
+	int only = (int) LibVarValue("ig_stackteam", "0");
+
+	if (gametype != GT_CTF || !LibVarValue("ig_stack", "0") || c < 0 || c >= MAX_CLIENTS) return 0;
+	if (only && (only == 1) != (BotTeam(bs) == TEAM_RED)) return 0;	/* ig_stackteam 1/2: one team (and ig_runnerarmed with it) */
+	if (bs->ltgtype != LTG_GETFLAG || IG_Role(c) != IGR_ATTACK) return 0;
+	if (FloatTime() - igstack_life[c] > LibVarValue("ig_stackmax", "25")) return 0;
+	if (!IG_ArmOwnHalf(bs, bs->origin)) return 0;
+	return bs->inventory[INVENTORY_ARMOR] < LibVarValue("ig_stackarmor", "50");
+}
 
 int IG_ArmOn(void)
 {
@@ -468,6 +489,7 @@ int IG_ArmUpWanted(bot_state_t *bs)
 	 * ig_armrailchance (1) of lives want it -- and a trip that comes back without it is not tried again this life */
 	if (!MEM(c)->lifeset) {
 		MEM(c)->lifeset = 1;
+		igstack_life[c] = now;
 		MEM(c)->railwant = random() < LibVarValue("ig_armrailchance", "1");
 	}
 	/* defenders arm up too, from their own half (IG_ArmWant): skipped until 2026-11-30, a defender went
@@ -479,7 +501,7 @@ int IG_ArmUpWanted(bot_state_t *bs)
 	}
 	if (IG_GrabAndGo(bs)) return 0;	/* B3, get in and get out: no errand in their base (ig_grabgo); the errand resumes after */
 	MEM(c)->need[IGN_WEAPON] = !IG_ArmArmed(bs);
-	MEM(c)->need[IGN_FIT] = !IG_ArmFit(bs);
+	MEM(c)->need[IGN_FIT] = !IG_ArmFit(bs) || IG_StackNeed(bs);	/* (an attacker's armour, ig_stack) */
 	need = MEM(c)->need[IGN_WEAPON] || MEM(c)->need[IGN_FIT];
 	IG_MemLog(c);
 	if (ONERRAND(c) && ERR(c).kind != IGE_REARM) {	/* the top-up detour: till its item is reached, or 15 s */

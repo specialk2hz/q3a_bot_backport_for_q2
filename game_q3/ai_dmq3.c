@@ -2963,7 +2963,7 @@ int BotFindEnemy(bot_state_t *bs, int curenemy) {
 		if (!entinfo.valid) continue;
 		//if the enemy isn't dead and the enemy isn't the bot self
 		if (EntityIsDead(&entinfo) || entinfo.number == bs->entitynum) continue;
-		if (IG_CarrierOnly(bs) && !EntityCarriesFlag(&entinfo)) continue;	/* IG: after our carrier, no one else (ig_carrierfocus) */
+		if ((IG_CarrierOnly(bs) && !EntityCarriesFlag(&entinfo)) || IG_FCLockSkip(bs, &entinfo)) continue;	/* (and a defender locked on to it, ig_fclock) */	/* IG: after our carrier, no one else (ig_carrierfocus) */
 		//if the enemy is invisible and not shooting
 		if (EntityIsInvisible(&entinfo) && !EntityIsShooting(&entinfo)) {
 			continue;

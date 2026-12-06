@@ -111,6 +111,12 @@ int  IG_Runner(bot_state_t *bs);
 int  IG_QuadGoal(bot_state_t *bs, bot_goal_t *goal);	/* the quad: runs and pushes (ig_quad) */
 int  IG_QuadHolding(bot_state_t *bs);
 int  IG_QuadRun(bot_state_t *bs);
+int  IG_FCLocked(bot_state_t *bs);	/* a defender locked on to the enemy carrier (ig_fclock) */
+int  IG_FCLockGoal(bot_state_t *bs, bot_goal_t *goal);
+int  IG_FCLockSkip(bot_state_t *bs, aas_entityinfo_t *e);
+const char *IG_FCLockState(bot_state_t *bs);
+void IG_FCLockDied(bot_state_t *bs);
+int  IG_StackNeed(bot_state_t *bs);	/* an attacker's armour before it leaves its half (ig_stack) */
 int  IG_DoorRound(bot_state_t *bs, aas_entityinfo_t *e, vec3_t movedir);	/* round a rotating door's slab (ig_doorround) */
 const char *IG_QuadState(int client);
 int  IG_CarrierOnly(bot_state_t *bs);	/* after our carrier: no other enemy (ig_carrierfocus) */	/* the team's flag runner (ig_runner) */	/* returners keep to the task (ig_taskfocus) */

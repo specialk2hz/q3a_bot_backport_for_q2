@@ -211,7 +211,7 @@ int BotNearbyGoal(bot_state_t *bs, int tfl, bot_goal_t *ltg, float range) {
 	if (IG_ArmTripOn(bs) && range > LibVarValue("ig_armnbgrange", "100"))	/* IG: B2, an arm trip's detours stay short */
 		range = LibVarValue("ig_armnbgrange", "100");
 	//
-	if (IG_FCChaseNoItems(bs) || IG_PrefireDrillNoItems(bs) || IG_QuadRun(bs)) return false;	/* (and none on a quad run, ig_quad) */	/* IG: no item detours with the enemy carrier in sight (ig_fcchase) */
+	if (IG_FCChaseNoItems(bs) || IG_PrefireDrillNoItems(bs) || IG_QuadRun(bs) || IG_FCLocked(bs)) return false;	/* (and none on a quad run, ig_quad) */	/* IG: no item detours with the enemy carrier in sight (ig_fcchase) */
 	ret = trap_BotChooseNBGItem(bs->gs, bs->origin, bs->inventory, tfl, ltg, range);
 	/*
 	if (ret)
@@ -1056,6 +1056,7 @@ int BotLongTermGoal(bot_state_t *bs, int tfl, int retreat, bot_goal_t *goal) {
 	//FIXME: also have air long term goals?
 	//
 	if (IG_ArmDrillGoal(bs, goal)) return 1;	/* IG: the re-arm drill (ig_armdrill) */
+	if (IG_FCLockGoal(bs, goal)) return 1;	/* IG: a defender locked on to the enemy carrier, before anything else (ig_fclock) */
 	if (IG_ReturnDropped(bs, goal)) return 1;	/* IG: B5, our dropped flag close by: touch it, armed or not (ig_returns) */
 	if (retreat && IG_FCChaseGoal(bs, goal)) return 1;	/* IG: the chase run's goal: the enemy carrier (ig_fcchase) */
 	if (IG_QuadGoal(bs, goal)) return 1;	/* IG: a quad run or the push it leads (ig_quad) */
@@ -1252,6 +1253,7 @@ AIEnter_Respawn
 void AIEnter_Respawn(bot_state_t *bs, char *s) {
 	BotRecordNodeSwitch(bs, "respawn", "", s);
 	IG_ArmRespawn(bs);	/* IG: B2, the next life arms up afresh */
+	IG_FCLockDied(bs);	/* IG: the carrier lock ends with the life (ig_fclock) */
 	//reset some states
 	trap_BotResetMoveState(bs->ms);
 	trap_BotResetGoalState(bs->gs);

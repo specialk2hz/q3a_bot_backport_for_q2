@@ -1,0 +1,157 @@
+/*
+This program is free software; you can redistribute it and/or
+modify it under the terms of the GNU General Public License
+as published by the Free Software Foundation; either version 2
+of the License, or (at your option) any later version.
+*/
+/* game_q3/ai_ig_fclock.c -- a defender locks on to the enemy carrier (libvar ig_fclock, off; Billy, 2026-12-06: a
+ * defender that sees the enemy carrier drops what it is doing and chases it till it kills it or dies -- he saw one
+ * chasing the carrier stop to deal with others in our base).
+ *
+ * A defender (role Defense, or a bot on the second defender's job) that sees an enemy carrying our flag (in its view,
+ * ig_fclockfov 120 deg, nothing in the way) locks on to that player. While locked: no other enemy (BotFindEnemy), the
+ * carrier chase (ig_fcchase) armed or not, no item detours, no arm-up or other errand; out of sight, it runs to where
+ * it last saw the carrier, then on toward their flag stand (where the carrier is going), and looks again. The lock
+ * ends when our flag is no longer carried (the carrier killed -- the flag dropped -- or it captured) or the defender
+ * dies. ig_fclockteam 1/2: one team only; ig_fclocklog 1 logs lock, lost sight, end (igfclock). */
+
+#include "../botlib/ai_q2_compat.h"
+#include "ai_main.h"
+#include "ai_dmq3.h"
+#include "ai_ig.h"
+
+qboolean EntityCarriesFlag(aas_entityinfo_t *entinfo);
+
+static struct {
+	int		who;		/* the carrier locked on, -1 none */
+	float	seen;		/* last seen */
+	vec3_t	where;
+	int		reached;	/* got to where it was last seen */
+	float	look;		/* next look for a carrier (unlocked) */
+} igl[MAX_CLIENTS];
+static int igl_init;
+
+static void IGL_Log(bot_state_t *bs, const char *what)
+{
+	if (LibVarValue("ig_fclocklog", "0"))
+		BotAI_Print(PRT_MESSAGE, "igfclock %d %.1f team %d %s\n", bs->client, FloatTime(), BotTeam(bs), what);
+}
+
+static int IGL_SeesCarrier(bot_state_t *bs, int *who, vec3_t where)
+{
+	aas_entityinfo_t e;
+	int i;
+	float fov = LibVarValue("ig_fclockfov", "120");
+
+	for (i = 0; i < maxclients && i < MAX_CLIENTS; i++) {
+		if (i == bs->client || BotSameTeam(bs, i)) continue;
+		BotEntityInfo(i, &e);
+		if (!e.valid || !EntityCarriesFlag(&e) || EntityIsDead(&e)) continue;
+		if (BotEntityVisible(bs->entitynum, bs->eye, bs->viewangles, fov, i) <= 0) continue;
+		*who = i;
+		VectorCopy(e.origin, where);
+		return 1;
+	}
+	return 0;
+}
+
+/* locked on (updated every think it is asked) */
+int IG_FCLocked(bot_state_t *bs)
+{
+	int c = bs->client, only, who, role;
+	float now = FloatTime();
+	vec3_t where;
+
+	if (!igl_init) { int i; for (i = 0; i < MAX_CLIENTS; i++) igl[i].who = -1; igl_init = 1; }
+	if (c < 0 || c >= MAX_CLIENTS) return 0;
+	if (gametype != GT_CTF || !LibVarValue("ig_fclock", "0")) return 0;
+	only = (int) LibVarValue("ig_fclockteam", "0");
+	if (only && (only == 1) != (BotTeam(bs) == TEAM_RED)) return 0;
+	if (BotIsDead(bs) || BotCTFCarryingFlag(bs) || !IG_OurFlagCarried(bs)) {
+		if (igl[c].who >= 0) IGL_Log(bs, BotIsDead(bs) ? "end: died" : "end: our flag not carried");
+		igl[c].who = -1;
+		return 0;
+	}
+	if (igl[c].who >= 0) {
+		if (bs->enemy >= 0 && bs->enemy < MAX_CLIENTS) {	/* anyone else it was fighting: dropped */
+			aas_entityinfo_t e;
+			BotEntityInfo(bs->enemy, &e);
+			if (!e.valid || !EntityCarriesFlag(&e)) bs->enemy = -1;
+		}
+		if (IGL_SeesCarrier(bs, &who, where)) {
+			igl[c].who = who;
+			igl[c].seen = now;
+			VectorCopy(where, igl[c].where);
+			igl[c].reached = 0;
+		}
+		return 1;
+	}
+	role = IG_Role(c);
+	if (role != IGR_DEFEND && IG_Job(c) != IGJ_HELPDEF) return 0;
+	if (now < igl[c].look && now >= igl[c].look - 1) return 0;
+	igl[c].look = now + 0.1f;
+	if (!IGL_SeesCarrier(bs, &who, where)) return 0;
+	igl[c].who = who;
+	igl[c].seen = now;
+	VectorCopy(where, igl[c].where);
+	igl[c].reached = 0;
+	IGL_Log(bs, "lock");
+	return 1;
+}
+
+static void IGL_Point(bot_goal_t *goal, const vec3_t p, int area)
+{
+	memset(goal, 0, sizeof(*goal));
+	VectorCopy(p, goal->origin);
+	goal->areanum = area;
+	VectorSet(goal->mins, -8, -8, -8);
+	VectorSet(goal->maxs, 8, 8, 8);
+	goal->entitynum = -1;
+}
+
+/* BotLongTermGoal, first: the carrier (the chase run's own goal while it is in sight), else where it was last seen,
+ * then their stand */
+int IG_FCLockGoal(bot_state_t *bs, bot_goal_t *goal)
+{
+	int c = bs->client, area;
+	bot_goal_t *theirs;
+
+	if (!IG_FCLocked(bs)) return 0;
+	if (IG_FCChaseGoal(bs, goal)) return 1;
+	if (!igl[c].reached && Distance(bs->origin, igl[c].where) < 96) {
+		igl[c].reached = 1;
+		IGL_Log(bs, "lost sight: on to their stand");
+	}
+	if (!igl[c].reached && (area = BotPointAreaNum(igl[c].where)) > 0) {
+		IGL_Point(goal, igl[c].where, area);
+		return 1;
+	}
+	theirs = BotTeam(bs) == TEAM_RED ? &ctf_blueflag : &ctf_redflag;
+	if (!theirs->areanum) return 0;
+	IGL_Point(goal, theirs->origin, theirs->areanum);
+	return 1;
+}
+
+/* AINode_Respawn: the lock ends with the life */
+void IG_FCLockDied(bot_state_t *bs)
+{
+	int c = bs->client;
+
+	if (c < 0 || c >= MAX_CLIENTS || !igl_init || igl[c].who < 0) return;
+	IGL_Log(bs, "end: died");
+	igl[c].who = -1;
+}
+
+/* BotFindEnemy: locked, only the carrier */
+int IG_FCLockSkip(bot_state_t *bs, aas_entityinfo_t *e)
+{
+	return IG_FCLocked(bs) && !EntityCarriesFlag(e);
+}
+
+const char *IG_FCLockState(bot_state_t *bs)
+{
+	int c = bs->client;
+
+	if (c < 0 || c >= MAX_CLIENTS || !igl_init || igl[c].who < 0) return NULL;
+	return FloatTime() - igl[c].seen < 1 ? "after their carrier" : "after their carrier: last seen";
+}

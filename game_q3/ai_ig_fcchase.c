@@ -35,7 +35,7 @@ int IG_FCChaseEnemy(bot_state_t *bs)
 	/* defenders, midfielders and returners only (ig_fcchaseroles 1, off: armed or not it lost 17-26, 48) */
 	if (LibVarValue("ig_fcchaseroles", "0") && IG_Role(bs->client) == IGR_ATTACK && bs->ltgtype != LTG_RETURNFLAG) return 0;
 	/* armed only (ig_fcchasearmed 1): a bot without a power weapon backs off and re-arms (B2) */
-	if (LibVarValue("ig_fcchasearmed", "1") && IG_ArmOn() && !IG_ArmArmed(bs)) return 0;
+	if (LibVarValue("ig_fcchasearmed", "1") && IG_ArmOn() && !IG_ArmArmed(bs) && !IG_FCLocked(bs)) return 0;	/* (locked on, armed or not: ig_fclock) */
 	BotEntityInfo(bs->enemy, &e);
 	return e.valid && EntityCarriesFlag(&e);
 }

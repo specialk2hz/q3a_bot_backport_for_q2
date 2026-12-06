@@ -80,7 +80,9 @@ static float igrun_check[2];
 
 static int IG_RunnerTT(bot_state_t *m, bot_goal_t *theirs)
 {
-	if (!m || !m->inuse || BotIsDead(m) || BotCTFCarryingFlag(m) || m->ltgtype != LTG_GETFLAG || m->areanum <= 0 || IG_QuadHolding(m)) return -1;	/* (the quad holder fights, ig_quad) */
+	if (!m || !m->inuse || BotIsDead(m) || BotCTFCarryingFlag(m) || m->ltgtype != LTG_GETFLAG || m->areanum <= 0 || IG_QuadHolding(m)) return -1;
+	if (LibVarValue("ig_runnerarmed", "0") && IG_ArmOn() && !IG_ArmArmed(m) &&
+		(!LibVarValue("ig_stackteam", "0") || ((int) LibVarValue("ig_stackteam", "0") == 1) == (BotTeam(m) == TEAM_RED))) return -1;	/* (only an armed bot runs: ig_runnerarmed) */	/* (the quad holder fights, ig_quad) */
 	return trap_AAS_AreaTravelTimeToGoalArea(m->areanum, m->origin, theirs->areanum, TFL_DEFAULT);
 }
 
@@ -124,6 +126,17 @@ int IG_GrabAndGo(bot_state_t *bs)
 	tt = trap_AAS_AreaTravelTimeToGoalArea(bs->areanum, bs->origin, theirs->areanum, TFL_DEFAULT);
 	runner = bs->ltgtype == LTG_GETFLAG && IG_Runner(bs);
 	if (tt <= 0 || tt > (runner ? LibVarValue("ig_runnertime", "6") : LibVarValue("ig_grabtime", "4")) * 100) return 0;
+	if (runner && LibVarValue("ig_runnerlog", "0")) {	/* what the runner carries as it commits */
+		static float last[MAX_CLIENTS];
+		float now = FloatTime();
+		if (now - last[bs->client] > 10 || now < last[bs->client]) {
+			last[bs->client] = now;
+			BotAI_Print(PRT_MESSAGE, "igrunkit %d %.1f armed %d health %d armor %d rl %d rg %d cg %d hb %d ssg %d gl %d\n", bs->client, now,
+				IG_ArmArmed(bs), bs->inventory[INVENTORY_HEALTH], bs->inventory[INVENTORY_ARMOR],
+				bs->inventory[INVENTORY_ROCKETLAUNCHER] > 0, bs->inventory[INVENTORY_RAILGUN] > 0, bs->inventory[INVENTORY_CHAINGUN] > 0,
+				bs->inventory[INVENTORY_HYPERBLASTER] > 0, bs->inventory[INVENTORY_SUPERSHOTGUN] > 0, bs->inventory[INVENTORY_GRENADELAUNCHER] > 0);
+		}
+	}
 	return runner || IG_GrabGate(bs, theirs);
 }
 
