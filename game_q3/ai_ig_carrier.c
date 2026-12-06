@@ -68,10 +68,53 @@ static int IG_GrabGate(bot_state_t *bs, bot_goal_t *theirs)
 	return IG_SeenInTheirBase(bs, IGS_ENEMY, theirs) <= IG_SeenInTheirBase(bs, IGS_MATE, theirs);
 }
 
+/* The runner (libvar ig_runner; Billy, 2026-12-06: the one meant to take the flag gets in with as little fighting as
+ * possible and gets out; the others support it and may fight -- sitting in their flag room dueling is a waste). One
+ * bot a team: of its bots getting their flag (not carrying, alive), the one soonest to their stand by route, kept while
+ * it lives, has the task and is not ig_runnerswap (1.5) times slower than the soonest. The runner's get in and get out
+ * starts ig_runnertime (6) s of route out and has no gate (fit or not, it goes); the others keep the gate.
+ * ig_runnerteam 1/2: one team only. */
+extern bot_state_t *botstates[MAX_CLIENTS];
+static int igrun_who[2] = {-1, -1};
+static float igrun_check[2];
+
+static int IG_RunnerTT(bot_state_t *m, bot_goal_t *theirs)
+{
+	if (!m || !m->inuse || BotIsDead(m) || BotCTFCarryingFlag(m) || m->ltgtype != LTG_GETFLAG || m->areanum <= 0) return -1;
+	return trap_AAS_AreaTravelTimeToGoalArea(m->areanum, m->origin, theirs->areanum, TFL_DEFAULT);
+}
+
+int IG_Runner(bot_state_t *bs)
+{
+	int only = (int) LibVarValue("ig_runnerteam", "0"), t = BotTeam(bs) == TEAM_RED ? 0 : 1, i, tt, best = -1, besttt = 0, cur;
+	float now = FloatTime();
+	bot_goal_t *theirs;
+
+	if (gametype != GT_CTF || !LibVarValue("ig_runner", "0") || (only && (only == 1) != (t == 0))) return 0;
+	theirs = t == 0 ? &ctf_blueflag : &ctf_redflag;
+	if (!theirs->areanum) return 0;
+	if (now < igrun_check[t] - 60) igrun_check[t] = 0;	/* a new map's clock */
+	if (now - igrun_check[t] >= 0.5f) {
+		igrun_check[t] = now;
+		for (i = 0; i < MAX_CLIENTS; i++) {
+			if (!botstates[i] || BotTeam(botstates[i]) != BotTeam(bs)) continue;
+			tt = IG_RunnerTT(botstates[i], theirs);
+			if (tt > 0 && (best < 0 || tt < besttt)) { best = i; besttt = tt; }
+		}
+		cur = igrun_who[t];
+		if (cur >= 0 && botstates[cur] && BotTeam(botstates[cur]) == BotTeam(bs) && (tt = IG_RunnerTT(botstates[cur], theirs)) > 0 &&
+			tt <= besttt * LibVarValue("ig_runnerswap", "1.5")) best = cur;
+		if (best != igrun_who[t] && best >= 0 && LibVarValue("ig_runnerlog", "0"))
+			BotAI_Print(PRT_MESSAGE, "igrunner %d %.1f team %d tt %d\n", best, now, t, besttt);
+		igrun_who[t] = best;
+	}
+	return igrun_who[t] == bs->client;
+}
+
 int IG_GrabAndGo(bot_state_t *bs)
 {
 	bot_goal_t *theirs;
-	int tt;
+	int tt, runner;
 
 	if (gametype != GT_CTF || !LibVarValue("ig_grabgo", "0") || BotCTFCarryingFlag(bs)) return 0;
 	if (bs->ltgtype != LTG_GETFLAG && bs->ltgtype != LTG_ATTACKENEMYBASE) return 0;
@@ -79,8 +122,9 @@ int IG_GrabAndGo(bot_state_t *bs)
 	theirs = BotTeam(bs) == TEAM_RED ? &ctf_blueflag : &ctf_redflag;
 	if (!theirs->areanum) return 0;
 	tt = trap_AAS_AreaTravelTimeToGoalArea(bs->areanum, bs->origin, theirs->areanum, TFL_DEFAULT);
-	if (tt <= 0 || tt > LibVarValue("ig_grabtime", "4") * 100) return 0;
-	return IG_GrabGate(bs, theirs);
+	runner = bs->ltgtype == LTG_GETFLAG && IG_Runner(bs);
+	if (tt <= 0 || tt > (runner ? LibVarValue("ig_runnertime", "6") : LibVarValue("ig_grabtime", "4")) * 100) return 0;
+	return runner || IG_GrabGate(bs, theirs);
 }
 
 /* the task says enemies are ignored now: the capture dash, or get in and get out */

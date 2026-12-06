@@ -277,6 +277,25 @@ int IG_TaskFocus(bot_state_t *bs)
 	return ent.valid && !EntityCarriesFlag(&ent);
 }
 
+/* Carrier focus (ig_carrierfocus; Billy, 2026-12-06: a defender chasing the enemy carrier dropped it for others in our
+ * base): our flag carried, a bot that is after its carrier -- its enemy is the carrier, or it saw the carrier within the
+ * last ig_carrierfocustime (5) s -- takes up no other enemy (BotFindEnemy). The stock search let any enemy in sight
+ * replace a carrier that had gone out of view for a moment. ig_carrierfocusteam 1/2: one team only. */
+int IG_CarrierOnly(bot_state_t *bs)
+{
+	aas_entityinfo_t ent;
+	float seen;
+
+	if (gametype != GT_CTF || !LibVarValue("ig_carrierfocus", "0") || !IG_TeamOnly(bs, "ig_carrierfocusteam")) return 0;
+	if (BotCTFCarryingFlag(bs) || !IG_OurFlagCarried(bs)) return 0;
+	if (bs->enemy >= 0) {
+		BotEntityInfo(bs->enemy, &ent);
+		if (ent.valid && EntityCarriesFlag(&ent)) return 1;
+	}
+	seen = IG_MemLastSeen(bs, IGS_CARRIER);
+	return seen >= 0 && FloatTime() - seen <= LibVarValue("ig_carrierfocustime", "5");
+}
+
 static float ighelp_until[2], ighelp_check[2];
 static int ighelp_who[2] = {-1, -1};
 

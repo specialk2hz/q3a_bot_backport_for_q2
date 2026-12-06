@@ -58,6 +58,7 @@ static const char *IGS_Role(bot_state_t *bs)
 
 	if (!IG_RolesOn() || r == IGR_NONE) return "";
 	if (IG_Job(bs->client) == IGJ_HELPDEF) return "Defense (help): ";
+	if (r == IGR_ATTACK && IG_Runner(bs)) return "Offense (runner): ";
 	return r == IGR_DEFEND ? "Defense: " : r == IGR_MID ? "Midfield: " : r == IGR_ATTACK ? "Offense: " : "";
 }
 
