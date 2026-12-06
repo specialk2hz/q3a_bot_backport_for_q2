@@ -49,6 +49,18 @@ static void IGS_TopGoal(bot_state_t *bs, char *out, int size)
 	if (trap_BotGetTopGoal(bs->gs, &g)) trap_BotGoalName(g.number, out, size);
 }
 
+/* the role in front of the line (Billy, 2026-12-06: the chase camera should show the role the bot plays):
+ * "Defense: ", "Midfield: ", "Offense: "; a midfielder or attacker called home as the second defender (ig_basehelp)
+ * "Defense (help): "; none with the roles off */
+static const char *IGS_Role(bot_state_t *bs)
+{
+	int r = IG_Role(bs->client);
+
+	if (!IG_RolesOn() || r == IGR_NONE) return "";
+	if (IG_Job(bs->client) == IGJ_HELPDEF) return "Defense (help): ";
+	return r == IGR_DEFEND ? "Defense: " : r == IGR_MID ? "Midfield: " : r == IGR_ATTACK ? "Offense: " : "";
+}
+
 /* the standing task: the team's long-term goal, kept while the bot does something else */
 static const char *IGS_Task(bot_state_t *bs)
 {
@@ -106,12 +118,12 @@ void IG_BrainStatus(bot_state_t *bs)
 	float now = FloatTime();
 
 	if (c < 0 || c >= MAX_CLIENTS || !LibVarValue("ig_chasebrain", "0")) return;
-	if (BotIsDead(bs)) Q_strncpyz(line, "dead", sizeof(line));
+	if (BotIsDead(bs)) Com_sprintf(line, sizeof(line), "%sdead", IGS_Role(bs));
 	else {
 		IGS_Doing(bs, doing, sizeof(doing));
 		plan = IG_PlanStatus(c);
 		step = IGS_Travel(IG_LastTravel(c));
-		Com_sprintf(line, sizeof(line), "%s%s%s | %s | %s | %s %s", IGS_Task(bs), doing[0] ? " > " : "", doing,
+		Com_sprintf(line, sizeof(line), "%s%s%s%s | %s | %s | %s %s", IGS_Role(bs), IGS_Task(bs), doing[0] ? " > " : "", doing,
 					step[0] ? step : "-", plan ? plan : "stock",
 					IG_ArmArmed(bs) ? "armed" : "unarmed", IGS_Weapon(bs->cur_ps.weapon));
 	}
