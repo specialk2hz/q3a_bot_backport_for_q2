@@ -14,6 +14,7 @@ of the License, or (at your option) any later version.
 #include "ai_dmq3.h"
 #include "ai_dmnet.h"
 #include "ai_ig_mem.h"
+#include "ai_ig.h"
 
 float LibVarValue(const char *var_name, const char *value);
 
@@ -160,6 +161,8 @@ void IG_ChaseLog(bot_state_t *bs)
 	igch_dist[c] = 0;
 }
 
+extern bot_state_t *botstates[MAX_CLIENTS];
+
 void IG_MemSee(bot_state_t *bs)
 {
 	static float logged[MAX_CLIENTS];
@@ -173,6 +176,7 @@ void IG_MemSee(bot_state_t *bs)
 	IG_ChaseLog(bs);	/* (diagnostic, ig_chaselog: below) */
 	IG_RouteThink(bs);	/* (ig_routelog: ai_ig_route.c) */
 	IG_StillWatch(bs);	/* (diagnostic, ig_stilllog: ai_ig_still.c) */
+	IG_CallThink(bs);	/* a queued carrier call goes out (ig_calls: ai_ig_callout.c) */
 	if (!LibVarValue("ig_memsee", "0")) return;
 	m = IG_Mem(c);
 	for (i = 0; i < m->enemies.num; i++)	/* a new map's clock: what was seen before it is gone */
@@ -188,7 +192,10 @@ void IG_MemSee(bot_state_t *bs)
 		if (BotEntityVisible(bs->entitynum, bs->eye, bs->viewangles, fov, i) <= 0) continue;
 		IG_MemNote(&m->enemies, c, i, BotSameTeam(bs, i) ? IGS_MATE : IGS_ENEMY, ent.origin, now + life, ent.angles[YAW]);
 		if (!BotSameTeam(bs, i) && (ent.powerups & (BotTeam(bs) == TEAM_RED ? (1 << PW_REDFLAG) : (1 << PW_BLUEFLAG))))
+		{
 			IG_MemNote(&m->enemies, c, i, IGS_CARRIER, ent.origin, now + life, ent.angles[YAW]);	/* carrier last seen (B5) */
+			IG_CallSee(bs, i, ent.origin);	/* the bind-style call (ig_calls): ai_ig_callout.c */
+		}
 	}
 	if (LibVarValue("ig_seelog", "0") && (now - logged[c] >= 2 || now < logged[c])) {
 		logged[c] = now;

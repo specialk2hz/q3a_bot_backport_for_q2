@@ -844,6 +844,7 @@ int BotAI(int client, float thinktime) {
 	IG_RolesThink(bs);	/* IG: CTF roles by share (ig_roles) */
 	//the real AI
 	BotDeathmatchAI(bs, thinktime);
+	IG_RoleReport(bs);	/* IG: IG-74, the role to the game's team panel (ig_hudteam) */
 	IG_BrainStatus(bs);	/* IG: ig_chasebrain, the status a chasing spectator sees */
 	IG_FireLog(bs);	/* IG: ig_firelog, does a bot with an enemy in sight shoot */
 	IG_CarryLog(bs);	/* IG: ig_carrylog, where flag carriers are */

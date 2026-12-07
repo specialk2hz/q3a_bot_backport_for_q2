@@ -119,6 +119,11 @@ void IG_FCLockDied(bot_state_t *bs);
 void IG_StillWatch(bot_state_t *bs);
 int  IG_StillGoal(bot_state_t *bs, int ok, bot_goal_t *goal);
 int  IG_CarrierDetourOff(bot_state_t *bs, bot_goal_t *goal);
+void IG_RoleReport(bot_state_t *bs);
+int  IG_InterceptGoal(bot_state_t *bs, bot_goal_t *goal);
+void IG_CallSee(bot_state_t *bs, int carrier, const vec3_t where);
+void IG_CallThink(bot_state_t *bs);
+float IG_CallAlong(bot_state_t *bs, const vec3_t p);
 void IG_StatusText(bot_state_t *bs, char *out, int size);	/* the chase line's text (ai_ig_status.c) */	/* the standstill watch (ig_stilllog) */
 int  IG_StackNeed(bot_state_t *bs);	/* an attacker's armour before it leaves its half (ig_stack) */
 int  IG_DoorRound(bot_state_t *bs, aas_entityinfo_t *e, vec3_t movedir);	/* round a rotating door's slab (ig_doorround) */

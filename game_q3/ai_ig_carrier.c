@@ -73,17 +73,26 @@ static int IG_GrabGate(bot_state_t *bs, bot_goal_t *theirs)
  * bot a team: of its bots getting their flag (not carrying, alive), the one soonest to their stand by route, kept while
  * it lives, has the task and is not ig_runnerswap (1.5) times slower than the soonest. The runner's get in and get out
  * starts ig_runnertime (6) s of route out and has no gate (fit or not, it goes); the others keep the gate.
- * ig_runnerteam 1/2: one team only. */
+ * ig_runnerteam 1/2: one team only.
+ * The quad holder (ig_runnerquad 1; Billy, 2026-12-07: a carrier with the quad has the edge, use it): may run, and is
+ * picked first -- its route time counted ig_runnerquadmul (0.5) of itself. It still fights its way in (no grab-and-go:
+ * IG_GrabAndGo), the quad push's escorts with it. Off (0): the quad holder never runs (it pushes). */
 extern bot_state_t *botstates[MAX_CLIENTS];
 static int igrun_who[2] = {-1, -1};
 static float igrun_check[2];
 
 static int IG_RunnerTT(bot_state_t *m, bot_goal_t *theirs)
 {
-	if (!m || !m->inuse || BotIsDead(m) || BotCTFCarryingFlag(m) || m->ltgtype != LTG_GETFLAG || m->areanum <= 0 || IG_QuadHolding(m)) return -1;
+	int tt, quad;
+
+	if (!m || !m->inuse || BotIsDead(m) || BotCTFCarryingFlag(m) || m->ltgtype != LTG_GETFLAG || m->areanum <= 0) return -1;
+	quad = IG_QuadHolding(m);
+	if (quad && !LibVarValue("ig_runnerquad", "0")) return -1;
 	if (LibVarValue("ig_runnerarmed", "0") && IG_ArmOn() && !IG_ArmArmed(m) &&
 		(!LibVarValue("ig_stackteam", "0") || ((int) LibVarValue("ig_stackteam", "0") == 1) == (BotTeam(m) == TEAM_RED))) return -1;	/* (only an armed bot runs: ig_runnerarmed) */	/* (the quad holder fights, ig_quad) */
-	return trap_AAS_AreaTravelTimeToGoalArea(m->areanum, m->origin, theirs->areanum, TFL_DEFAULT);
+	tt = trap_AAS_AreaTravelTimeToGoalArea(m->areanum, m->origin, theirs->areanum, TFL_DEFAULT);
+	if (quad && tt > 0) tt = (int) (tt * LibVarValue("ig_runnerquadmul", "0.5")) + 1;	/* (picked first) */
+	return tt;
 }
 
 int IG_Runner(bot_state_t *bs)

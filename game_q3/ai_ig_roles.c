@@ -23,6 +23,8 @@ of the License, or (at your option) any later version.
 #include "ai_main.h"
 #include "ai_dmq3.h"
 #include "ai_ig.h"
+int AAS_AreaRouteToGoalArea(int areanum, vec3_t origin, int goalareanum, int travelflags, int *traveltime, int *reachnum);
+void AAS_ReachabilityFromNum(int num, struct aas_reachability_s *reach);
 #include "ai_ig_mem.h"
 #include "../botlib/be_ig_hook.h"
 #include "ai_dmnet.h"
@@ -568,6 +570,7 @@ static void IG_PointGoal(bot_goal_t *goal, const vec3_t p, int area)
 	VectorSet(goal->maxs, 8, 8, 8);
 }
 
+static int igcut_src[MAX_CLIENTS], igcut_cr[MAX_CLIENTS], igcut_who[MAX_CLIENTS];	/* (and the carrier's time to the spot, the carrier) */	/* for the log: what the cut-off went on -- 0 the flag's taking, 1 its own sighting, 2 a call */
 static int IG_CutOffSpot(bot_state_t *bs, vec3_t out, int *outarea)
 {
 	igmem_t *m;
@@ -587,11 +590,37 @@ static int IG_CutOffSpot(bot_state_t *bs, vec3_t out, int *outarea)
 		e = &m->enemies.entry[i];
 		if (e->type == IGS_CARRIER && now - e->when <= window && (!seen || e->when > seen->when)) seen = e;
 	}
-	if (seen && (parea = BotPointAreaNum(seen->where)) > 0) { VectorCopy(seen->where, p); age = now - seen->when; }
-	else if (igflag_taken[t] > 0 && now - igflag_taken[t] <= window) { VectorCopy(own->origin, p); parea = own->areanum; age = now - igflag_taken[t]; }
+	igcut_who[c] = seen ? seen->what : -1;
+	if (seen && (parea = BotPointAreaNum(seen->where)) > 0) { VectorCopy(seen->where, p); age = now - seen->when; igcut_src[c] = seen->owner == c ? 1 : 2; }
+	else if (igflag_taken[t] > 0 && now - igflag_taken[t] <= window) { VectorCopy(own->origin, p); parea = own->areanum; age = now - igflag_taken[t]; igcut_src[c] = 0; }
 	else return 0;
 	cf = trap_AAS_AreaTravelTimeToGoalArea(parea, p, their->areanum, TFL_DEFAULT);
 	if (cf <= 0) return 0;
+	/* along its route (ig_cutoffroute; Billy, 2026-12-07): the steps of the carrier's own route to their stand, not the
+	 * middle's roaming spots (off its line, the cut-off ran 3% of a midfielder's time and made 1 of 135 carrier kills):
+	 * the earliest step the bot gets to first */
+	if (LibVarValue("ig_cutoffroute", "0")) {
+		int area = parea, k, tt, rn, cx2, me2, found = 0;
+		vec3_t at;
+		aas_reachability_t r;
+
+		VectorCopy(p, at);
+		for (k = 0; k < 96 && area != their->areanum; k++) {
+			if (!AAS_AreaRouteToGoalArea(area, at, their->areanum, TFL_DEFAULT, &tt, &rn) || !rn) break;
+			AAS_ReachabilityFromNum(rn, &r);
+			area = r.areanum;
+			VectorCopy(r.end, at);
+			cx2 = area == their->areanum ? 0 : trap_AAS_AreaTravelTimeToGoalArea(area, at, their->areanum, TFL_DEFAULT);
+			if (cx2 < 0) break;
+			me2 = trap_AAS_AreaTravelTimeToGoalArea(bs->areanum, bs->origin, area, bs->tfl);
+			if (me2 <= 0 && bs->areanum != area) continue;
+			if (me2 <= (cf - cx2) - age * 100 + LibVarValue("ig_cutoffslack", "50")) { found = 1; igcut_cr[c] = (int) ((cf - cx2) - age * 100); break; }	/* the first we beat it to */
+		}
+		if (!found) return 0;
+		VectorCopy(at, out);
+		*outarea = area;
+		return 1;
+	}
 	if (igmid.builtfor != ctf_redflag.areanum * 65536 + IG_AASNumAreas()) IG_MidSpots();
 	n = igmid.n;
 	for (i = 0; i <= n; i++) {	/* the middle's spots, then their stand */
@@ -653,4 +682,97 @@ const char *IG_JobState(int client)
 	if (client < 0 || client >= MAX_CLIENTS) return NULL;
 	if (igjob[client] == IGJ_HELPDEF) return "help: our base";
 	return igjobgoal[client] == IGJ_ESCORT ? "escort: our carrier" : igjobgoal[client] == IGJ_CUTOFF ? "cut off: their carrier" : NULL;
+}
+
+/* The interceptors (libvar ig_interceptors N, 0 = off; Billy, 2026-12-07: whoever is armed and best placed cuts the
+ * carrier off, as human teams do, while one defender stays home). While an enemy carries our flag, every second each
+ * team picks the N armed bots that get to a cut-off spot on the carrier's way home (IG_CutOffSpot, from what each knows
+ * of the carrier: its own sightings and the call-outs) soonest -- any role but Defense and the second defender's job,
+ * never our carrier. They head there before any errand; the rest keep to their tasks. ig_interceptlog 1: igintercept.
+ * Someone still goes for their flag (Billy, 2026-12-07: else whoever grabs first captures): never the flag runner
+ * (ig_runner), at least one attacker left on its task, and an attacker counts ig_interceptattack (1) s slower, so
+ * midfielders go first (12 matches before: attackers picked 2474 times, midfielders 1021). */
+static struct { float until; int n, who[MAX_CLIENTS]; } igint[2];
+static int IG_InterceptChosen(bot_state_t *bs)
+{
+	int want = (int) LibVarValue("ig_interceptors", "0"), t = BotTeam(bs) == TEAM_RED ? 0 : 1, i, k, j, me[MAX_CLIENTS], area, n, attackers = 0, taken = 0;
+	float now = FloatTime();
+	vec3_t sp;
+
+	if (now > igint[t].until || now < igint[t].until - 5) {
+		igint[t].until = now + 1;
+		igint[t].n = 0;
+		if (IG_OurFlagCarried(bs)) {
+			for (i = 0; i < maxclients && i < MAX_CLIENTS; i++) {
+				bot_state_t *b = botstates[i];
+				if (!b || !b->inuse || BotIsDead(b) || BotTeam(b) != BotTeam(bs) || BotCTFCarryingFlag(b) || b->areanum <= 0) continue;
+				if (igrole[i] == IGR_ATTACK) attackers++;
+				if (igrole[i] == IGR_DEFEND || igjob[i] == IGJ_HELPDEF || !IG_ArmArmed(b) || IG_Runner(b)) continue;
+				if (!IG_CutOffSpot(b, sp, &area)) continue;
+				k = area == b->areanum ? 1 : trap_AAS_AreaTravelTimeToGoalArea(b->areanum, b->origin, area, b->tfl);
+				if (k <= 0) continue;
+				if (igrole[i] == IGR_ATTACK) k += LibVarValue("ig_interceptattack", "1") * 100;
+				for (j = igint[t].n; j > 0 && me[j - 1] > k; j--) { me[j] = me[j - 1]; igint[t].who[j] = igint[t].who[j - 1]; }
+				me[j] = k; igint[t].who[j] = i; igint[t].n++;
+				VectorCopy(sp, igcut[i].p); igcut[i].area = area; igcut[i].until = now + 1;
+			}
+			for (j = n = 0; j < igint[t].n && n < want; j++) {	/* in order, leaving one attacker on its task */
+				if (igrole[igint[t].who[j]] == IGR_ATTACK) { if (taken + 1 >= attackers) continue; taken++; }
+				igint[t].who[n] = igint[t].who[j]; me[n] = me[j]; n++;
+			}
+			igint[t].n = n;
+			if (LibVarValue("ig_interceptlog", "0") >= 2)	/* one line per interceptor: igcut <bot> <t> carrier <c> src spot me cr at */
+				for (j = 0; j < igint[t].n; j++) {
+					int w = igint[t].who[j];
+					BotAI_Print(PRT_MESSAGE, "igcut %d %.1f carrier %d src %d spot %.0f %.0f %.0f me %d cr %d at %.0f %.0f %.0f\n", w, now, igcut_who[w], igcut_src[w],
+						igcut[w].p[0], igcut[w].p[1], igcut[w].p[2], me[j], igcut_cr[w], botstates[w]->origin[0], botstates[w]->origin[1], botstates[w]->origin[2]);
+				}
+			if (LibVarValue("ig_interceptlog", "0") && igint[t].n > 0) {
+				char line[256] = "";
+				for (j = 0; j < igint[t].n; j++) Q_strcat(line, sizeof(line), va(" %d(role %d, %d, src %d)", igint[t].who[j], igrole[igint[t].who[j]], me[j], igcut_src[igint[t].who[j]]));
+				BotAI_Print(PRT_MESSAGE, "igintercept team %d %.1f:%s\n", t + 1, now, line);
+			}
+		}
+	}
+	for (j = 0; j < igint[t].n; j++) if (igint[t].who[j] == bs->client) return 1;
+	return 0;
+}
+
+int IG_InterceptGoal(bot_state_t *bs, bot_goal_t *goal)
+{
+	int c = bs->client;
+
+	if (c >= 0 && c < MAX_CLIENTS && gametype == GT_CTF && LibVarValue("ig_interceptors", "0") > 0) {
+		if (BotCTFCarryingFlag(bs) || !IG_InterceptChosen(bs) || igcut[c].area <= 0) return 0;
+		IG_PointGoal(goal, igcut[c].p, igcut[c].area);
+		igjobgoal[c] = IGJ_CUTOFF;
+		return 1;
+	}
+	return 0;
+}
+
+/* IG-74: the bot's role and what it does for the team, to the game's team panel (`ig_hudteam`, src/ig/ig_hud.c) --
+ * `ig_myrole <role> <tag>` on a change and every 5 s. Tags: 0 none, 1 runner, 2 carrier, 3 escort, 4 cut off (a job's
+ * or an interceptor's), 5 return, 6 wait, 7 help D. */
+static struct { int role, tag; float told; } igrep[MAX_CLIENTS];
+void IG_RoleReport(bot_state_t *bs)
+{
+	int c = bs->client, r, tag = 0;
+	float now = FloatTime();
+
+	if (!IG_RolesOn() || c < 0 || c >= MAX_CLIENTS) return;
+	r = igrole[c];
+	if (BotCTFCarryingFlag(bs)) tag = 2;
+	else if (IG_Runner(bs)) tag = 1;	/* (whatever its role: a midfielder getting their flag may run) */
+	else if (LibVarValue("ig_interceptors", "0") > 0 && IG_InterceptChosen(bs) && igcut[c].area > 0) tag = 4;
+	else switch (igjob[c]) {
+		case IGJ_ESCORT: tag = 3; break;
+		case IGJ_CUTOFF: tag = 4; break;
+		case IGJ_RETURN: tag = 5; break;
+		case IGJ_WAIT: tag = 6; break;
+		case IGJ_HELPDEF: tag = 7; break;
+	}
+	if (r == igrep[c].role && tag == igrep[c].tag && now - igrep[c].told < 5 && now >= igrep[c].told) return;
+	igrep[c].role = r; igrep[c].tag = tag; igrep[c].told = now;
+	trap_EA_Command(c, va("ig_myrole %d %d", r, tag));
 }

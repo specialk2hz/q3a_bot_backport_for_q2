@@ -22,7 +22,13 @@ of the License, or (at your option) any later version.
  * The push: while a bot holds the quad (and the team's flag is home or theirs is), it makes for their flag and fights its
  * way in (never the runner's grab-and-go: the quad is for fighting); attackers -- and the midfielder, our flag home --
  * within ig_pushreach (12) s of route of it escort it until it is ig_pushnear (800) units from their stand, then play on.
- * ig_quadteam 1/2: one team only. ig_quadlog 1 logs sightings, runs and pushes (igquad). */
+ * ig_quadteam 1/2: one team only. ig_quadlog 1 logs sightings, runs and pushes (igquad).
+ *
+ * Anyone on offense (libvar ig_quadany, off; Billy, 2026-12-07: the quad holder can be anyone on offense, the carrier
+ * too -- a carrier with the quad has the edge): the flag runner may make a quad run like any attacker (and, holding it,
+ * runs on: ig_runnerquad, ai_ig_carrier.c), and a carrier takes the quad on its way home when the team thinks it is up,
+ * it is within ig_quadfcreach (4) s of route and the detour costs at most ig_quadfcdetour (3) s against the straight way
+ * home. */
 
 #include "../botlib/ai_q2_compat.h"
 #include "ai_main.h"
@@ -178,12 +184,29 @@ int IG_QuadGoal(bot_state_t *bs, bot_goal_t *goal)
 
 	if (c < 0 || c >= MAX_CLIENTS) return 0;
 	igq_state[c] = 0;
-	if (!IGQ_On(bs) || !IGQ_Find() || BotIsDead(bs) || BotCTFCarryingFlag(bs)) return 0;
+	if (!IGQ_On(bs) || !IGQ_Find() || BotIsDead(bs)) return 0;
+	if (BotCTFCarryingFlag(bs) && !LibVarValue("ig_quadany", "0")) return 0;
 	t = BotTeam(bs) == TEAM_RED ? 0 : 1;
 	theirs = t == 0 ? &ctf_blueflag : &ctf_redflag;
 	ours = t == 0 ? &ctf_redflag : &ctf_blueflag;
 	role = IG_Role(c);
 	IGQ_Look(bs, t);
+
+	if (BotCTFCarryingFlag(bs)) {	/* the carrier's detour for the quad (ig_quadany) */
+		int toq, qhome, home;
+		if (bs->inventory[INVENTORY_QUAD] > 0 || !IGQ_Up(bs, t) || bs->areanum <= 0 || !ours->areanum) return 0;
+		if (Distance(bs->origin, igq.goal.origin) < 40) { igq.gone[t] = now; IGQ_Log(bs, "carrier: on the spot, gone"); return 0; }
+		toq = igq.goal.areanum == bs->areanum ? 1 : trap_AAS_AreaTravelTimeToGoalArea(bs->areanum, bs->origin, igq.goal.areanum, TFL_DEFAULT);
+		qhome = trap_AAS_AreaTravelTimeToGoalArea(igq.goal.areanum, igq.goal.origin, ours->areanum, TFL_DEFAULT);
+		home = trap_AAS_AreaTravelTimeToGoalArea(bs->areanum, bs->origin, ours->areanum, TFL_DEFAULT);
+		if (toq <= 0 || qhome <= 0 || home <= 0 || toq > LibVarValue("ig_quadfcreach", "4") * 100) return 0;
+		if (toq + qhome > home + LibVarValue("ig_quadfcdetour", "3") * 100) return 0;
+		static float logged[MAX_CLIENTS];
+		if (LibVarValue("ig_quadlog", "0") && (now - logged[c] > 10 || now < logged[c])) logged[c] = now, IGQ_Log(bs, va("carrier: detour for the quad, %d + %d against %d", toq, qhome, home));
+		IGQ_Point(goal, igq.goal.origin, igq.goal.areanum);
+		igq_state[c] = 5;
+		return 1;
+	}
 
 	/* the push */
 	h = IGQ_Holder(bs, t);
@@ -277,7 +300,7 @@ int IG_QuadGoal(bot_state_t *bs, bot_goal_t *goal)
 	if (now - igq_check[c] < LibVarValue("ig_quadevery", "2") && now >= igq_check[c]) return 0;
 	igq_check[c] = now;
 	if (role != IGR_ATTACK && role != IGR_MID) return 0;
-	if (IG_Runner(bs) || bs->ltgtype == LTG_RETURNFLAG || !IGQ_Armed(bs) || !IGQ_Up(bs, t)) return 0;
+	if ((IG_Runner(bs) && !LibVarValue("ig_quadany", "0")) || bs->ltgtype == LTG_RETURNFLAG || !IGQ_Armed(bs) || !IGQ_Up(bs, t)) return 0;
 	if (role == IGR_MID && (t == 0 ? bs->redflagstatus : bs->blueflagstatus) != 0) return 0;
 	tt = trap_AAS_AreaTravelTimeToGoalArea(bs->areanum, bs->origin, igq.goal.areanum, TFL_DEFAULT);
 	if (tt <= 0 || tt > LibVarValue("ig_quadreach", "10") * 100) return 0;
@@ -314,7 +337,7 @@ int IG_QuadHolding(bot_state_t *bs)
 /* for the chase line */
 const char *IG_QuadState(int client)
 {
-	static const char *const s[5] = { NULL, "quad run", "quad run: with the group", "push: with the quad", "push: escort the quad" };
+	static const char *const s[6] = { NULL, "quad run", "quad run: with the group", "push: with the quad", "push: escort the quad", "quad on the way home" };
 
-	return client >= 0 && client < MAX_CLIENTS && igq_state[client] > 0 && igq_state[client] < 5 ? s[igq_state[client]] : NULL;
+	return client >= 0 && client < MAX_CLIENTS && igq_state[client] > 0 && igq_state[client] < 6 ? s[igq_state[client]] : NULL;
 }
