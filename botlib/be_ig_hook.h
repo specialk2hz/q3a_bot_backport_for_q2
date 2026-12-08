@@ -36,6 +36,7 @@ void IG_NotePadApproach(int client, const vec3_t start, const vec3_t end);	/* IG
 int IG_PadApproach2(int client, vec3_t start, vec3_t end);
 void IG_PadReachAtLoad(void);	/* IG-43 */
 void IG_BlockedResize(void);	/* IG-43, IG-46 */
+void IG_FallPriceAtLoad(void);	/* B7, be_ig_jump.c: drops at Quake 2's fall price (ig_fallprice) */
 void IG_GapJumpsAtLoad(void);	/* IG-46, be_ig_jump.c */
 void IG_ShaftDropsAtLoad(void);	/* lift shafts, be_ig_jump.c */
 void IG_WaterJumpsAtLoad(void);	/* water jumps that go down, taken out: be_ig_jump.c */

@@ -1605,6 +1605,9 @@ static int IG_ChooseArmItem(int goalstate, vec3_t origin, int travelflags, float
 				d = t + t2 - t0;
 				if (d < 0) d = 0;
 			}
+			if (LibVarValue("ig_armdebug", "0") >= 3)	/* every candidate's detour (B7) */
+				botimport.Print(PRT_MESSAGE, "igarmcand %s %.0f %.0f %.0f from %.0f %.0f %.0f t %d t2 %d t0 %d d %d w %.2f\n", iteminfo->classname,
+					li->goalorigin[0], li->goalorigin[1], li->goalorigin[2], origin[0], origin[1], origin[2], t, goalarea > 0 ? t2 : -1, t0, d, weight);
 			if (maxdetour > 0 && d > maxdetour) continue;
 			weight /= (float) (d + 100) * TRAVELTIME_SCALE;
 		}

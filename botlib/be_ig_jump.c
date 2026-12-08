@@ -619,3 +619,41 @@ int IG_AASStandPoint(int areanum, vec3_t point)
 	point[2] = a->mins[2] + 1;
 	return AAS_PointAreaNum(point) == areanum;
 }
+
+/* Drops at Quake 2's price (libvar ig_fallprice, hundredths of a second per point of fall damage, 0 = off; read at map
+ * load; B7, 2026-12-08). bspc prices a walk off a ledge as Quake III's falls: past its fall deltas it adds
+ * rs_falldamage5 and rs_falldamage10 (about 8 s together). Quake 2's falls hurt far less: a 240-unit drop costs about 4
+ * health. On q2ctf1 the two bases' rockets-and-cells ledges are mirrors with a 240-unit drop off each: blue's lands in
+ * water (0.8 s), red's on the floor (8.6 s), so the way from the red ledge to anywhere went back the long way (6.9 s
+ * against 3.8) and the bots' top-ups left it alone (11 trips against 63 in 6 matches). Here every walk-off-ledge drop
+ * whose time holds those penalties (not into water or onto a pad, not a lift shaft's: IG_ShaftDropsAtLoad) is priced
+ * as the walk-off and the fall, plus ig_fallprice for each point of Quake 2 fall damage at the landing: speed from the
+ * fall (gravity aassettings.phys_gravity), delta = v^2 / 10000, damage (delta - 30) / 2 past 30 (p_view.c). */
+void IG_FallPriceAtLoad(void)
+{
+	int i, n = 0;
+	float price = LibVarValue("ig_fallprice", "0");
+
+	if (price <= 0 || !aasworld.reachability) return;
+	for (i = 1; i < aasworld.reachabilitysize; i++) {
+		aas_reachability_t *r = &aasworld.reachability[i];
+		float fall = r->start[2] - r->end[2], v2, delta, dmg;
+		int base, t;
+
+		if ((r->traveltype & TRAVELTYPE_MASK) != TRAVEL_WALKOFFLEDGE || fall <= 0 || r->traveltime >= 3000) continue;
+		if (AAS_AreaSwim(r->areanum) || AAS_AreaJumpPad(r->areanum)) continue;
+		base = (int) (aassettings.rs_startwalkoffledge + fall * 50 / aassettings.phys_gravity);
+		if (r->traveltime < base + 50) continue;	/* (no penalty in it) */
+		v2 = 2 * aassettings.phys_gravity * fall;
+		delta = v2 * 0.0001f;
+		dmg = delta > 30 ? (delta - 30) / 2 : 0;
+		t = base + (int) (dmg * price);
+		if (t >= r->traveltime) continue;
+		if (LibVarValue("ig_liftdebug", "0"))
+			botimport.Print(PRT_MESSAGE, "igfall %d from %.0f %.0f %.0f to %.0f %.0f %.0f fall %.0f dmg %.1f time %d -> %d\n", i,
+				r->start[0], r->start[1], r->start[2], r->end[0], r->end[1], r->end[2], fall, dmg, r->traveltime, t);
+		r->traveltime = t;
+		n++;
+	}
+	if (n) botimport.Print(PRT_MESSAGE, "%d drops repriced at Quake 2's fall damage\n", n);
+}
