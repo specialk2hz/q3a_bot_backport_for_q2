@@ -88,6 +88,7 @@ typedef struct {
 	float	falldmg;	/* the fall damage its simulation takes */
 	float	pen;		/* its penalties: hook price, walls, the floor pull, falls (s) */
 	int		holdland;	/* a grapple-down: held through the landing, let go once down (Billy's three, 2026-11-29) */
+	int		lead;		/* ig_plandropland: off toward the anchor (a floor spot) until the fire, aimed at it then */
 	float	simtime;	/* ig_plandebug 7: its flown time, */
 	int		endtt;		/* the route's time from its end, */
 	vec3_t	endorg;		/* and where it ends */
@@ -686,6 +687,23 @@ static void IGX_Input(igx_t *x, const igopt_t *o, int t, const igpm_t *pm, const
 		if (tr.fraction < 1 && tr.plane.normal[2] > 0.7f) in->letgo = 1;
 	}
 
+	if (o->lead && o->anchor >= 0 && t < o->fire) {
+		vec3_t d;
+		VectorSubtract(x->anchors[o->anchor], pm->org, d);
+		if (t > 0 && t == o->fire - 1) {	/* aimed from where the bot is then: the game fires along it next think */
+			vec3_t e;
+			VectorCopy(pm->org, e);
+			e[2] += x->bs->eye[2] - x->bs->origin[2];
+			VectorSubtract(x->anchors[o->anchor], e, e);
+			vectoangles(e, in->view);
+			if (in->view[PITCH] > 180) in->view[PITCH] -= 360;
+		}
+		d[2] = 0;
+		VectorNormalize(d);
+		VectorCopy(d, in->wish);
+		in->jump = t == 0 && o->jump0 && pm->ground;
+		return;
+	}
 	if (pm->ground) {
 		VectorCopy(routedir, in->wish);
 		in->jump = (t == 0 && o->jump0) || o->hop || (o->landhop && (x->released || in->letgo || IGX_PlainLandHop(x, o)) && pm->jumps == x->reljumps && (in->letgo || pm->hook < 2));
@@ -1252,6 +1270,58 @@ static void IGX_DropAnchors(igx_t *x, const vec3_t routedir)
 	}
 }
 
+/* Billy's quick way down (ig_plandropland; B7, 2026-12-08): off q2ctf1's red rockets-and-cells ledge he jumps off
+ * the open side toward where he wants to land and, in the air, hooks the floor there, held to the floor -- ~1.3 s
+ * from the edge to the floor, 2.0 from where the bots stand (his recording of 2026-11-29). The bots' aims were the
+ * route's drop only, off the ledge's far end, its landing hidden by the ledge's own edge from where they stood:
+ * 2.9 s, swinging 250 units past on a ceiling hook. The spots: the goal if it is below, and the route's points
+ * below the drop within ig_plandroplandpath (900) units, 96..ig_plandroplandreach (700) units away across. No
+ * sight test here: the option runs toward the spot and aims at it from where it fires, and the simulation flies
+ * the hook from there (a blocked aim bites the wall in its way, and is priced as that). */
+static void IGX_LandAnchors(igx_t *x)
+{
+	bot_state_t *bs = x->bs;
+	vec3_t o, d, pts[4];
+	int area = AAS_PointAreaNum(bs->origin), k, j, tt, rn, np = 0;
+	float path = 0, maxpath = LibVarValue("ig_plandroplandpath", "900"), reach = LibVarValue("ig_plandroplandreach", "700");
+	float low = bs->origin[2] - LibVarValue("ig_plandropmin", "150");
+	aas_reachability_t r;
+
+	if (x->goal && x->goalorg[2] < low) { VectorCopy(x->goalorg, pts[np]); np++; }
+	VectorCopy(bs->origin, o);
+	for (k = 0; k < 8 && np < 4 && area > 0 && area != x->goalarea && path < maxpath; k++) {
+		if (!AAS_AreaRouteToGoalArea(area, o, x->goalarea, x->tfl, &tt, &rn) || !rn) break;
+		AAS_ReachabilityFromNum(rn, &r);
+		path += Distance(o, r.start) + Distance(r.start, r.end);
+		if (r.end[2] < low && path < maxpath) { VectorCopy(r.end, pts[np]); np++; }
+		VectorCopy(r.end, o);
+		area = r.areanum;
+	}
+	for (j = 0; j < np && x->numanchors < PLAN_MAXANCH; j++) {
+		float across;
+		VectorCopy(pts[j], o);
+		o[2] -= 20;	/* the floor, not the standing point */
+		VectorSubtract(o, bs->eye, d);
+		across = sqrt(d[0] * d[0] + d[1] * d[1]);
+		if (across < 96 || VectorLength(d) > reach + 200 || across > reach) continue;
+		for (k = 0; k < x->numanchors; k++) if (Distance(x->anchors[k], o) < 48) break;
+		if (k < x->numanchors) continue;
+		VectorCopy(o, x->anchors[x->numanchors]);
+		vectoangles(d, x->anchorview[x->numanchors]);
+		if (x->anchorview[x->numanchors][PITCH] > 180) x->anchorview[x->numanchors][PITCH] -= 360;
+		x->anchorclass[x->numanchors] = IGA_ROUTE;
+		x->anchorline[x->numanchors] = __LINE__;
+		x->anchorlip[x->numanchors] = 0;
+		x->anchornz[x->numanchors] = 1;
+		x->numanchors++;
+	}
+}
+
+/* its options: off toward the spot (a jump from the ground), the hook fired 1-3 thinks on, held to the floor */
+#define IGX_LANDOPTS() do { if (LibVarValue("ig_plandropland", "0")) { int nl_ = x.numanchors, i_, f_; IGX_LandAnchors(&x); \
+	for (i_ = nl_; i_ < x.numanchors; i_++) for (f_ = 1; f_ <= 3; f_++) { OPT(PO_SLING, 0, ground, i_, f_, 0, 0); \
+		opts[n - 1].hookmul = IGX_ClassMul(x.anchorclass[i_]); opts[n - 1].holdland = 1; opts[n - 1].lead = 1; } } } while (0)
+
 static void IGX_Anchors(igx_t *x, const vec3_t routedir)
 {
 	/* + is down. From the eye on the ground (46 up) 12 down meets the floor
@@ -1753,7 +1823,7 @@ int IG_Plan(bot_state_t *bs, bot_goal_t *goal, bot_moveresult_t *mr)
 
 	/* the options from here */
 #define OPT(K, H, J0, A, F, R, L) do { if (n < PLAN_MAXOPT) { igopt_t *o_ = &opts[n++]; o_->kind = K; o_->hop = H; o_->hookmul = 1; o_->landhop = 0; o_->wallhit = 0; \
-	o_->jump0 = J0; o_->anchor = A; o_->fire = F; o_->relafter = R; o_->letgo = L; o_->holdland = 0; } } while (0)
+	o_->jump0 = J0; o_->anchor = A; o_->fire = F; o_->relafter = R; o_->letgo = L; o_->holdland = 0; o_->lead = 0; } } while (0)
 	if (x.hook) {
 		/* a hook of ours still flying, just fired: held until it bites (Billy
 		 * commits; the bots let go of 40% of their lip slingshots before the
@@ -1819,7 +1889,8 @@ int IG_Plan(bot_state_t *bs, bot_goal_t *goal, bot_moveresult_t *mr)
 					ns = x.numanchors;
 					for (i = nr; i < ns; i++) { OPT(PO_SLING, 0, ground, i, 1, 3, 0); opts[n - 1].hookmul = IGX_ClassMul(x.anchorclass[i]); opts[n - 1].landhop = x.slinghop; }
 				} else ns = nr;
-				if (x.canfire && (x.hookonly == 2 || IGX_DropAhead(&x))) IGX_DropAnchors(&x, routedir);	/* down a shaft too */
+				{	int dropnow = x.canfire && (x.hookonly == 2 || IGX_DropAhead(&x));
+				if (dropnow) IGX_DropAnchors(&x, routedir);	/* down a shaft too */
 				for (i = ns; i < x.numanchors; i++) {	/* grapple-downs: held through the landing; off a jump too */
 					if (x.anchornz[i] < -0.7f) {	/* the ceiling over it: a slingshot, let go to fly on */
 						OPT(PO_SLING, 0, ground, i, 1, 3, 0); opts[n - 1].hookmul = IGX_ClassMul(x.anchorclass[i]); opts[n - 1].landhop = x.slinghop;
@@ -1827,6 +1898,8 @@ int IG_Plan(bot_state_t *bs, bot_goal_t *goal, bot_moveresult_t *mr)
 					}
 					OPT(PO_SLING, 0, 0, i, 1, 0, 0); opts[n - 1].hookmul = IGX_ClassMul(x.anchorclass[i]); opts[n - 1].holdland = 1;
 					if (ground) { OPT(PO_SLING, 0, 1, i, 1, 0, 0); opts[n - 1].hookmul = IGX_ClassMul(x.anchorclass[i]); opts[n - 1].holdland = 1; }
+				}
+				if (dropnow) IGX_LANDOPTS();
 				}
 			}
 		} else if (igp_padmode) {
@@ -1850,6 +1923,7 @@ int IG_Plan(bot_state_t *bs, bot_goal_t *goal, bot_moveresult_t *mr)
 					if (x.anchornz[i] < -0.7f) { OPT(PO_SLING, 0, ground, i, 1, 3, 0); opts[n - 1].hookmul = IGX_ClassMul(x.anchorclass[i]); opts[n - 1].landhop = x.slinghop; continue; }
 					OPT(PO_SLING, 0, ground, i, 1, 0, 0); opts[n - 1].hookmul = IGX_ClassMul(x.anchorclass[i]); opts[n - 1].holdland = 1;
 				}
+				if (LibVarValue("ig_plandropland", "0") && IGX_DropAhead(&x)) IGX_LANDOPTS();	/* off the jump: still on its way */
 			}
 			for (i = 0; i < nland; i++) {
 				OPT(PO_SLING, 0, ground, i, 1, 3, 0); opts[n - 1].hookmul = IGX_ClassMul(x.anchorclass[i]); opts[n - 1].landhop = x.slinghop;
