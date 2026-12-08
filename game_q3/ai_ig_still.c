@@ -65,6 +65,24 @@ void IG_StillWatch(bot_state_t *bs)
 				IGST_Node(bs), BotTeam(bs) == TEAM_RED ? bs->redflagstatus : bs->blueflagstatus, bs->ltgtype,
 				bs->rushbaseaway_time > now ? bs->rushbaseaway_time - now : 0, bs->teamgoal.origin[0], bs->teamgoal.origin[1], bs->altroutegoal.areanum, top.origin[0], top.origin[1], top.origin[2],
 				top.areanum > 0 && bs->areanum > 0 ? trap_AAS_AreaTravelTimeToGoalArea(bs->areanum, bs->origin, top.areanum, bs->tfl) : -1, status);
+			{	/* B6: the mates with it -- igesc <carrier> <t> <n>: client(role,job,dist,seen) within ig_escortnear (800) units */
+				extern bot_state_t *botstates[MAX_CLIENTS];
+				char line[256] = "";
+				int i, n = 0;
+				float near = LibVarValue("ig_escortnear", "800");
+				for (i = 0; i < MAX_CLIENTS; i++) {
+					bot_state_t *m = botstates[i];
+					bsp_trace_t tr;
+					float d;
+					if (i == c || !m || !m->inuse || BotIsDead(m) || BotTeam(m) != BotTeam(bs)) continue;
+					d = Distance(m->origin, bs->origin);
+					if (d > near) continue;
+					BotAI_Trace(&tr, m->eye, NULL, NULL, bs->eye, i, CONTENTS_SOLID);
+					n++;
+					Q_strcat(line, sizeof(line), va(" %d(%d,%d,%.0f,%d)", i, IG_Role(i), IG_Job(i), d, tr.fraction >= 1));
+				}
+				BotAI_Print(PRT_MESSAGE, "igesc %d %.1f %d%s\n", c, now, n, line);
+			}
 		}
 	}
 	if (!LibVarValue("ig_stilllog", "0")) return;

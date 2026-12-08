@@ -641,6 +641,81 @@ static int IG_CutOffSpot(bot_state_t *bs, vec3_t out, int *outarea)
 	return 1;
 }
 
+/* B6, the escort meets our carrier ahead of it (libvar ig_escortahead, off; Billy, 2026-12-07: helpers meet the carrier
+ * on its way home). Measured first (q2ctf1, 12 matches): our carrier had a mate in sight within 800 units 31% of its
+ * time, half of them defenders at home; escorting midfielders were 2% of those mates -- they trailed it, from behind.
+ * Now the escort walks the carrier's own way home -- the way it chose (ig_altroutes), then our stand -- and goes to the
+ * first step at least ig_escortlead (1) s ahead of the carrier that it reaches no later than the carrier (+
+ * ig_escortslack, 50 hundredths); none (it is behind): it follows the carrier as before. Every 0.5 s. */
+static struct { float until; int area; vec3_t p; } igescs[MAX_CLIENTS];
+
+static int IG_EscortSpot(bot_state_t *bs, int carrier, vec3_t cp, int carea, vec3_t out, int *outarea)
+{
+	bot_goal_t *own = BotTeam(bs) == TEAM_RED ? &ctf_redflag : &ctf_blueflag;
+	bot_state_t *cb = carrier >= 0 && carrier < MAX_CLIENTS ? botstates[carrier] : NULL;
+	int target, area = carea, k, tt, rn, ct, me, leg = 0;
+	float lead = LibVarValue("ig_escortlead", "1") * 100, slack = LibVarValue("ig_escortslack", "50");
+	vec3_t at;
+	aas_reachability_t r;
+
+	if (!own->areanum || bs->areanum <= 0) return 0;
+	if (cb && cb->inuse && cb->altroutegoal.areanum > 0 && !cb->reachedaltroutegoal_time) target = cb->altroutegoal.areanum;
+	else { target = own->areanum; leg = 1; }
+	VectorCopy(cp, at);
+	for (k = 0; k < 128; k++) {
+		if (area == target) {
+			if (leg) break;
+			leg = 1;
+			target = own->areanum;
+			continue;
+		}
+		if (!AAS_AreaRouteToGoalArea(area, at, target, TFL_DEFAULT, &tt, &rn) || !rn) break;
+		AAS_ReachabilityFromNum(rn, &r);
+		area = r.areanum;
+		VectorCopy(r.end, at);
+		ct = trap_AAS_AreaTravelTimeToGoalArea(carea, cp, area, TFL_DEFAULT);
+		if (ct < lead) continue;	/* (at least the lead ahead of it) */
+		me = area == bs->areanum ? 0 : trap_AAS_AreaTravelTimeToGoalArea(bs->areanum, bs->origin, area, bs->tfl);
+		if (me <= 0 && area != bs->areanum) continue;
+		if (me <= ct + slack) {
+			VectorCopy(at, out);
+			*outarea = area;
+			return 1;
+		}
+	}
+	return 0;
+}
+
+/* the escort's goal: the spot ahead (ig_escortahead, every 0.5 s), else the carrier */
+static void IG_EscortPoint(bot_state_t *bs, int carrier, vec3_t cp, int carea, bot_goal_t *goal)
+{
+	int c = bs->client;
+	float now = FloatTime();
+
+	if (LibVarValue("ig_escortahead", "0")) {
+		if (now < igescs[c].until - 60) igescs[c].until = 0;	/* (a new map's clock) */
+		if (now > igescs[c].until) {
+			igescs[c].until = now + 0.5f;
+			if (!IG_EscortSpot(bs, carrier, cp, carea, igescs[c].p, &igescs[c].area)) igescs[c].area = 0;
+		}
+		if (igescs[c].area > 0) {
+			IG_PointGoal(goal, igescs[c].p, igescs[c].area);
+			return;
+		}
+	}
+	IG_PointGoal(goal, cp, carea);
+}
+
+/* B6, escort first (libvar ig_escortfirst, off; Billy, 2026-12-07): on the escort job, an armed bot escorts before
+ * any top-up or railgun trip -- the job's midfielders spent 22% of its time escorting, 54% on item errands. Unarmed, it
+ * re-arms first as before. From BotLongTermGoal, ahead of the arm-up. */
+int IG_EscortFirst(bot_state_t *bs)
+{
+	int c = bs->client;
+
+	return c >= 0 && c < MAX_CLIENTS && LibVarValue("ig_escortfirst", "0") && igjob[c] == IGJ_ESCORT && IG_ArmArmed(bs);
+}
+
 int IG_JobGoal(bot_state_t *bs, bot_goal_t *goal)
 {
 	int c = bs->client, area;
@@ -658,7 +733,7 @@ int IG_JobGoal(bot_state_t *bs, bot_goal_t *goal)
 		area = BotPointAreaNum(ent.origin);
 		if (area <= 0 && botstates[carrier] && botstates[carrier]->inuse) area = botstates[carrier]->areanum;	/* (airborne: its last area) */
 		if (area <= 0) return 0;
-		IG_PointGoal(goal, ent.origin, area);
+		IG_EscortPoint(bs, carrier, ent.origin, area, goal);
 		igjobgoal[c] = IGJ_ESCORT;
 		return 1;
 	}
@@ -765,6 +840,7 @@ void IG_RoleReport(bot_state_t *bs)
 	if (BotCTFCarryingFlag(bs)) tag = 2;
 	else if (IG_Runner(bs)) tag = 1;	/* (whatever its role: a midfielder getting their flag may run) */
 	else if (LibVarValue("ig_interceptors", "0") > 0 && IG_InterceptChosen(bs) && igcut[c].area > 0) tag = 4;
+	else if (IG_EscortJoined(c)) tag = 3;	/* (a helper with our carrier, ig_escortjoin) */
 	else switch (igjob[c]) {
 		case IGJ_ESCORT: tag = 3; break;
 		case IGJ_CUTOFF: tag = 4; break;
@@ -775,4 +851,76 @@ void IG_RoleReport(bot_state_t *bs)
 	if (r == igrep[c].role && tag == igrep[c].tag && now - igrep[c].told < 5 && now >= igrep[c].told) return;
 	igrep[c].role = r; igrep[c].tag = tag; igrep[c].told = now;
 	trap_EA_Command(c, va("ig_myrole %d %d", r, tag));
+}
+
+/* B6, a free bot joins our carrier (libvar ig_escortjoin, s, 0 = off; Billy, 2026-12-07: helpers meet the carrier on
+ * its way home -- it is the cooperation he wants to see, whatever the numbers). Measured first: the escort job is
+ * rare -- two thirds of our carrier's time is a standoff, when the midfielder returns our flag, and a team has about
+ * one midfielder -- so the carrier ran home alone (0.19 escorts with it at a time). Once a second a team picks up to
+ * ig_escortjoinmax (1) helpers for its carrier while it is out of our base: an armed bot -- not a defender, the runner,
+ * an interceptor or the base helper, on no job or the wait job (returners keep returning) -- that reaches a spot ahead of the carrier
+ * on its way home (IG_EscortSpot) within ig_escortjoinreach (5) s, the soonest. The helper keeps with the carrier for
+ * ig_escortjoin s, or till the carrier is home or gone; then its own task again. Ahead of errands: it is armed.
+ * ig_escortjoinlog 1: igjoin lines. */
+static float igjoin_end[MAX_CLIENTS], igjoin_check[2];
+static int igjoin_car[MAX_CLIENTS];
+
+static int IG_Joined(int i, int carrier, float now, float len)
+{
+	return igjoin_end[i] > now && igjoin_end[i] - now <= len + 1 && igjoin_car[i] == carrier;
+}
+
+int IG_EscortJoined(int client)
+{
+	float len = LibVarValue("ig_escortjoin", "0");
+	return len > 0 && client >= 0 && client < MAX_CLIENTS && igjoin_end[client] > FloatTime() && igjoin_end[client] - FloatTime() <= len + 1;
+}
+
+int IG_EscortJoinGoal(bot_state_t *bs, bot_goal_t *goal)
+{
+	int c = bs->client, t, carrier, carea, i, n, best = -1, bestme = 0;
+	float now = FloatTime(), len = LibVarValue("ig_escortjoin", "0");
+	aas_entityinfo_t ent;
+
+	if (len <= 0 || gametype != GT_CTF || c < 0 || c >= MAX_CLIENTS || BotCTFCarryingFlag(bs) || BotIsDead(bs)) return 0;
+	carrier = BotTeamFlagCarrier(bs);
+	if (carrier < 0) { igjoin_end[c] = 0; return 0; }
+	BotEntityInfo(carrier, &ent);
+	carea = BotPointAreaNum(ent.origin);
+	if (carea <= 0 && botstates[carrier] && botstates[carrier]->inuse) carea = botstates[carrier]->areanum;
+	if (carea <= 0) return 0;
+	if (IG_InOurBase(bs, ent.origin)) { igjoin_end[c] = 0; return 0; }	/* home: the defender takes over */
+	t = BotTeam(bs) == TEAM_RED ? 0 : 1;
+	if (now >= igjoin_check[t] || igjoin_check[t] - now > 2) {
+		igjoin_check[t] = now + 1;
+		for (i = n = 0; i < maxclients && i < MAX_CLIENTS; i++) {
+			bot_state_t *b = botstates[i];
+			if (b && b->inuse && !BotIsDead(b) && BotTeam(b) == BotTeam(bs) && IG_Joined(i, carrier, now, len)) n++;
+		}
+		for (i = 0; n < LibVarValue("ig_escortjoinmax", "1") && i < maxclients && i < MAX_CLIENTS; i++) {
+			bot_state_t *b = botstates[i];
+			vec3_t p;
+			int a, me;
+
+			if (!b || !b->inuse || BotIsDead(b) || BotTeam(b) != BotTeam(bs) || BotCTFCarryingFlag(b) || b->areanum <= 0) continue;
+			if (IG_Joined(i, carrier, now, len) || !IG_ArmArmed(b) || igrole[i] == IGR_DEFEND || IG_Runner(b)) continue;
+			if (igjob[i] != IGJ_NONE && igjob[i] != IGJ_WAIT) continue;	/* (returners too: returns 12.8 -> 10.1 / 10 min) */
+			if (LibVarValue("ig_interceptors", "0") > 0 && IG_InterceptChosen(b)) continue;
+			if (!IG_EscortSpot(b, carrier, ent.origin, carea, p, &a)) continue;
+			me = a == b->areanum ? 1 : trap_AAS_AreaTravelTimeToGoalArea(b->areanum, b->origin, a, b->tfl);
+			if (me <= 0 || me > LibVarValue("ig_escortjoinreach", "5") * 100) continue;
+			if (best < 0 || me < bestme) { best = i; bestme = me; }
+		}
+		if (best >= 0) {
+			igjoin_end[best] = now + len;
+			igjoin_car[best] = carrier;
+			if (LibVarValue("ig_escortjoinlog", "0"))
+				BotAI_Print(PRT_MESSAGE, "igjoin %d %.1f carrier %d role %d job %d me %d\n", best, now, carrier, igrole[best], igjob[best], bestme);
+		}
+	}
+	if (!IG_Joined(c, carrier, now, len)) return 0;
+	if (!IG_ArmArmed(bs)) { igjoin_end[c] = 0; return 0; }
+	IG_EscortPoint(bs, carrier, ent.origin, carea, goal);
+	igjobgoal[c] = IGJ_ESCORT;
+	return 1;
 }

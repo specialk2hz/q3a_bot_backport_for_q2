@@ -1061,6 +1061,8 @@ int BotLongTermGoal(bot_state_t *bs, int tfl, int retreat, bot_goal_t *goal) {
 	if (retreat && IG_FCChaseGoal(bs, goal)) return 1;	/* IG: the chase run's goal: the enemy carrier (ig_fcchase) */
 	if (IG_QuadGoal(bs, goal)) return 1;	/* IG: a quad run or the push it leads (ig_quad) */
 	if (IG_InterceptGoal(bs, goal)) return 1;	/* IG: the interceptors head off their carrier before errands (ig_interceptors) */
+	if (IG_EscortJoinGoal(bs, goal)) return 1;	/* IG: B6, a free bot joins our carrier on its way home (ig_escortjoin) */
+	if (IG_EscortFirst(bs) && IG_JobGoal(bs, goal)) return 1;	/* IG: B6, an armed escort before errands (ig_escortfirst) */
 	if (IG_ArmUpWanted(bs)) return IG_ArmUpGoal(bs, tfl, goal);	/* IG: B2, arming up before any task (ig_arm) */
 	if (IG_JobGoal(bs, goal)) return 1;
 	if (!retreat && IG_GuardGoal(bs, goal)) return 1;	/* IG: B4, a defender holds a guard spot while our flag is home (ig_guard) */	/* IG: a midfielder escorts our carrier home or cuts theirs off (ig_rolejobs) */
