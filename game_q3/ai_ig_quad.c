@@ -28,7 +28,22 @@ of the License, or (at your option) any later version.
  * too -- a carrier with the quad has the edge): the flag runner may make a quad run like any attacker (and, holding it,
  * runs on: ig_runnerquad, ai_ig_carrier.c), and a carrier takes the quad on its way home when the team thinks it is up,
  * it is within ig_quadfcreach (4) s of route and the detour costs at most ig_quadfcdetour (3) s against the straight way
- * home. */
+ * home.
+ *
+ * Armed only (libvar ig_quadarmed, off; Billy, 2026-12-08: a quad bot is armed, holds the super shotgun or is part of a
+ * coordinated push -- no fresh respawn with no weapons on the quad). 12 q2ctf1 matches: 27 of 67 quad pickups were by a
+ * bot without a power weapon (ammo spent on the run, the super shotgun, or taken in passing, one with the blaster only).
+ * With it, a bot that is none of armed (IG_ArmArmed), super shotgun with shells, or on a group run keeps
+ * away from the quad (an avoid goal, refreshed every think: no item or nearby-item goal takes it there), and a runner
+ * that runs out on the way gives the run up.
+ *
+ * On time (libvar ig_quadtime, off; Billy, 2026-12-08: take it more often -- 5.6 of about 10 a 10-minute match): a run may
+ * start before the bot thinks the quad is back, when its route time gets it there by then; at the spot early it waits
+ * there (till ig_quadwait, 4, s past its guess) instead of taking the empty spot for a fresh pickup -- which pushed the
+ * team's guess a minute on. The guess keeps its error (ig_quaderr), so some arrive early, some late.
+ *
+ * The carrier's detour is off in groups/ctf.cfg (ig_quadfcreach 0; Billy, 2026-12-08: the quad is taken on the way to
+ * their base for their flag; on the way home it is a detour a carrier should not make). */
 
 #include "../botlib/ai_q2_compat.h"
 #include "ai_main.h"
@@ -143,6 +158,13 @@ static int IGQ_Up(bot_state_t *bs, int t)
 	return FloatTime() > igq.gone[t] + 60 + igq_err[c];
 }
 
+/* when this bot thinks the quad is back (0: up now) -- IGQ_Up's guess as a time */
+static float IGQ_UpAt(bot_state_t *bs, int t)
+{
+	if (IGQ_Up(bs, t)) return 0;
+	return igq.gone[t] + 60 + igq_err[bs->client];
+}
+
 static int IGQ_Armed(bot_state_t *bs)
 {
 	return IG_ArmArmed(bs) || (bs->inventory[INVENTORY_SUPERSHOTGUN] > 0 && bs->inventory[INVENTORY_SHELLS] >= 4);
@@ -191,6 +213,9 @@ int IG_QuadGoal(bot_state_t *bs, bot_goal_t *goal)
 	ours = t == 0 ? &ctf_redflag : &ctf_blueflag;
 	role = IG_Role(c);
 	IGQ_Look(bs, t);
+	if (LibVarValue("ig_quadarmed", "0") && igq.goal.number > 0 && !IGQ_Armed(bs) &&
+		!(now < igq.groupuntil[t] && igq.runner[t] >= 0 && role == IGR_ATTACK))
+		trap_BotSetAvoidGoalTime(bs->gs, igq.goal.number, 2);	/* (ig_quadarmed: not armed, keeps off it) */
 
 	if (BotCTFCarryingFlag(bs)) {	/* the carrier's detour for the quad (ig_quadany) */
 		int toq, qhome, home;
@@ -259,6 +284,11 @@ int IG_QuadGoal(bot_state_t *bs, bot_goal_t *goal)
 			igq.runner[t] = -1;
 		}
 		else if (igq.runner[t] == c) {
+			if (LibVarValue("ig_quadarmed", "0") && !IGQ_Armed(bs) && !(now < igq.groupuntil[t])) {
+				IGQ_Log(bs, "run: no longer armed, gave up");
+				igq.runner[t] = -1;
+				return 0;
+			}
 			if (LibVarValue("ig_quadlog", "0") >= 2) {	/* a trace of the run, every think */
 				static float last[MAX_CLIENTS];
 				if (now - last[c] >= 0.25f || now < last[c]) {
@@ -268,6 +298,12 @@ int IG_QuadGoal(bot_state_t *bs, bot_goal_t *goal)
 						bs->ainode == AINode_Seek_LTG ? "seek" : bs->ainode == AINode_Seek_NBG ? "nearby" : bs->ainode == AINode_Battle_Retreat ? "retreat" :
 						bs->ainode == AINode_Battle_Fight ? "fight" : bs->ainode == AINode_Battle_NBG ? "fight-item" : bs->ainode == AINode_Battle_Chase ? "chase" : "other"));
 				}
+			}
+			if (LibVarValue("ig_quadtime", "0") && IGQ_UpAt(bs, t) > 0 && now < IGQ_UpAt(bs, t) + LibVarValue("ig_quadwait", "4") &&
+				Distance(bs->origin, igq.goal.origin) < 200) {	/* early (ig_quadtime): wait on the spot */
+				IGQ_Point(goal, igq.goal.origin, igq.goal.areanum);
+				igq_state[c] = 1;
+				return 1;
 			}
 			if (Distance(bs->origin, igq.goal.origin) < 40) {	/* on the spot and no quad: it is gone (Grunt stood there 12 s) */
 				igq.gone[t] = now;
@@ -300,16 +336,18 @@ int IG_QuadGoal(bot_state_t *bs, bot_goal_t *goal)
 	if (now - igq_check[c] < LibVarValue("ig_quadevery", "2") && now >= igq_check[c]) return 0;
 	igq_check[c] = now;
 	if (role != IGR_ATTACK && role != IGR_MID) return 0;
-	if ((IG_Runner(bs) && !LibVarValue("ig_quadany", "0")) || bs->ltgtype == LTG_RETURNFLAG || !IGQ_Armed(bs) || !IGQ_Up(bs, t)) return 0;
+	if ((IG_Runner(bs) && !LibVarValue("ig_quadany", "0")) || bs->ltgtype == LTG_RETURNFLAG || !IGQ_Armed(bs)) return 0;
 	if (role == IGR_MID && (t == 0 ? bs->redflagstatus : bs->blueflagstatus) != 0) return 0;
 	tt = trap_AAS_AreaTravelTimeToGoalArea(bs->areanum, bs->origin, igq.goal.areanum, TFL_DEFAULT);
 	if (tt <= 0 || tt > LibVarValue("ig_quadreach", "10") * 100) return 0;
+	if (!IGQ_Up(bs, t) && !(LibVarValue("ig_quadtime", "0") && IGQ_UpAt(bs, t) <= now + tt / 100.0f)) return 0;	/* (on time: there by then) */
 	{
 		float lean = 0.5f + ((c * 2654435761u) >> 22 & 1023) / 1023.0f;	/* a lean of its own, 0.5..1.5 */
 		if (random() >= LibVarValue("ig_quadchance", "0.3") * lean) return 0;
 	}
 	igq.runner[t] = c;
 	igq.rununtil[t] = now + tt / 100.0f + 5;
+	if (IGQ_UpAt(bs, t) + LibVarValue("ig_quadwait", "4") + 1 > igq.rununtil[t]) igq.rununtil[t] = IGQ_UpAt(bs, t) + LibVarValue("ig_quadwait", "4") + 1;
 	igq.groupuntil[t] = random() < LibVarValue("ig_quadgroup", "0.4") ? igq.rununtil[t] : 0;
 	IGQ_Log(bs, igq.groupuntil[t] ? "run: group" : "run: alone");
 	IGQ_Point(goal, igq.goal.origin, igq.goal.areanum);	/* a plain point: the item goal stalled ~200 units short */
