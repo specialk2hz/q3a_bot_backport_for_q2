@@ -93,6 +93,7 @@ static void IGS_Doing(bot_state_t *bs, char *out, int size)
 	if (IG_GrabAndGo(bs)) { Q_strncpyz(out, "grab and go", size); return; }
 	if (IG_FCLockState(bs)) { Q_strncpyz(out, IG_FCLockState(bs), size); return; }	/* (ig_fclock) */
 	if (IG_QuadState(bs->client)) { Q_strncpyz(out, IG_QuadState(bs->client), size); return; }	/* (ig_quad) */
+	if (IG_RedArmourState(bs->client) && (bs->ainode == AINode_Seek_LTG || bs->ainode == AINode_Battle_Retreat)) { Q_strncpyz(out, IG_RedArmourState(bs->client), size); return; }	/* (ig_raany) */
 	if (BotCTFCarryingFlag(bs) && IG_HoldState(bs->client)) { Q_strncpyz(out, IG_HoldState(bs->client), size); return; }
 	if (IG_GuardState(bs->client) && bs->ainode == AINode_Seek_LTG) { Q_strncpyz(out, IG_GuardState(bs->client), size); return; }
 	if (IG_JobState(bs->client) && (bs->ainode == AINode_Seek_LTG || bs->ainode == AINode_Battle_Retreat)) { Q_strncpyz(out, IG_JobState(bs->client), size); return; }

@@ -278,7 +278,7 @@ static float IG_ArmWantTopup(const char *cls, const vec3_t org, void *ctx)
  * the goal - the direct route -- within ig_armdetourmax (5) s, wherever it lies; it replaced the distance
  * limits and the own-base rule (items within 900 of the bot's flag, rocket launcher 800, ammo 800, armour and
  * the rest 600 and 45 s of route). The railgun trip keeps its own rule. */
-static int IG_ArmTaskGoal(bot_state_t *bs, bot_goal_t *goal)
+int IG_ArmTaskGoal(bot_state_t *bs, bot_goal_t *goal)
 {
 	bot_goal_t *own = BotTeam(bs) == TEAM_RED ? &ctf_redflag : BotTeam(bs) == TEAM_BLUE ? &ctf_blueflag : NULL;
 	bot_goal_t *enemy = BotTeam(bs) == TEAM_RED ? &ctf_blueflag : BotTeam(bs) == TEAM_BLUE ? &ctf_redflag : NULL;
