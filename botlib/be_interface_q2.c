@@ -140,6 +140,7 @@ extern int  IG_PlanViewSet(int c);
 extern int  IG_PlanFlightView(bot_state_t *bs);
 extern int  IG_PlanPadView(bot_state_t *bs);
 extern void IG_PlanGuard(bot_state_t *bs, bot_input_t *bi);
+extern void ARS_FireGuard(bot_state_t *bs, bot_input_t *bi);   /* ARS: ai_ars_fire.c */
 extern void BotChooseWeapon(bot_state_t *bs);
 extern int  AINode_Battle_Fight(bot_state_t *bs);
 extern void BotSetupDeathmatchAI(void);
@@ -2644,6 +2645,7 @@ static int Q2BotAI(int client, float thinktime)
     IG_PredCheck(bs, &q3input); /* IG: planner step 1, predictor vs real movement (ig_predcheck) */
     IG_PlanGuard(bs, &q3input); /* IG: no input into lava or a pit (IG-40) */
     IG_PlanTick(bs);            /* IG: planner diagnostics (ig_plandebug 2) */
+    ARS_FireGuard(bs, &q3input); /* ARS: no blast shot that ends inside its own blast (ars_fireguard, off) */
     q2_lastattack[client] = (q3input.actionflags & 0x0000001) != 0;  /* ACTION_ATTACK */
 
     Com_Memset(&q2input, 0, sizeof(q2input));
