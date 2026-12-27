@@ -36,6 +36,17 @@ float ARS_GunSpeed(bot_state_t *bs, int weapon)
 	return bs->inventory[ARS_SLOT_SPEED] > 0 ? bs->inventory[ARS_SLOT_SPEED] : 0;
 }
 
+/* ai_dmq3.c BotAttackMove: how far from its enemy the bot stands with the gun in hand. The stock brain has one
+ * distance for every gun, 140 give or take 40, which is inside the blast of the mod's lob guns (200 and more).
+ * The game gives a row's distance in a spare inventory slot (0 = the brain's own). */
+#define ARS_SLOT_RANGE 199
+void ARS_AttackDist(bot_state_t *bs, float *dist, float *range)
+{
+	if (!LibVarValue("ars_guninfo", "0") || bs->inventory[ARS_SLOT_RANGE] <= 0) return;
+	*dist = bs->inventory[ARS_SLOT_RANGE];
+	*range = *dist * 0.2f;
+}
+
 /* ai_dmq3.c, after the weapon's info is read for the aim and for the attack check */
 void ARS_GunInfo(bot_state_t *bs, weaponinfo_t *wi)
 {

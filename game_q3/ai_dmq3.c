@@ -50,6 +50,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "match.h"				//string matching types and vars
 void ARS_GunInfo(bot_state_t *bs, weaponinfo_t *wi); /* ARS: ai_ars_gun.c */
 void ARS_AvoidSpots(bot_state_t *bs); /* ARS: ai_ars_avoid.c */
+void ARS_AttackDist(bot_state_t *bs, float *dist, float *range); /* ARS: ai_ars_gun.c */
 
 /* Voice-chat VOICECHAT_* constants come from ai_q2_compat.h instead of
  * MISSIONPACK's ui/menudef.h (outside this repo; Q2 has no voice chat). */
@@ -2666,6 +2667,7 @@ bot_moveresult_t BotAttackMove(bot_state_t *bs, int tfl) {
 		attack_dist = IDEAL_ATTACKDIST;
 		attack_range = 40;
 		IG_ArmAttackDist(bs, &attack_dist, &attack_range);	/* IG: B2, the super shotgun closes in (ig_arm) */
+		ARS_AttackDist(bs, &attack_dist, &attack_range);	/* ARS: the distance the mod's gun in hand is fought at (ai_ars_gun.c, ars_guninfo, off) */
 	}
 	//if the bot is stupid
 	if (attack_skill <= 0.4) {
