@@ -29,6 +29,13 @@ float ARS_GunReach(bot_state_t *bs, int weapon)
 	return bs->inventory[ARS_SLOT_REACH] > 0 ? bs->inventory[ARS_SLOT_REACH] : 0;
 }
 
+/* the speed of what the gun in hand fires, 0 = the stock gun's, or a mod gun that lands at once */
+float ARS_GunSpeed(bot_state_t *bs, int weapon)
+{
+	if (!LibVarValue("ars_guninfo", "0") || weapon != bs->cur_ps.weapon) return 0;
+	return bs->inventory[ARS_SLOT_SPEED] > 0 ? bs->inventory[ARS_SLOT_SPEED] : 0;
+}
+
 /* ai_dmq3.c, after the weapon's info is read for the aim and for the attack check */
 void ARS_GunInfo(bot_state_t *bs, weaponinfo_t *wi)
 {

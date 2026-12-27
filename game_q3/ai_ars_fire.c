@@ -34,13 +34,14 @@ of the License, or (at your option) any later version.
 
 void ARS_GunInfo(bot_state_t *bs, weaponinfo_t *wi); /* ai_ars_gun.c */
 float ARS_GunReach(bot_state_t *bs, int weapon);
+float ARS_GunSpeed(bot_state_t *bs, int weapon);
 
 void ARS_FireGuard(bot_state_t *bs, bot_input_t *bi)
 {
 	weaponinfo_t wi;
 	bsp_trace_t tr;
 	vec3_t forward, right, start, end, mins = {-4, -4, -4}, maxs = {4, 4, 4};
-	float guard, log, d, eff, close, radius, step;
+	float guard, log, d, eff, close, radius, step, reach, speed;
 	int hold;
 
 	if (!(bi->actionflags & ACTION_ATTACK)) return;
@@ -50,7 +51,12 @@ void ARS_FireGuard(bot_state_t *bs, bot_input_t *bi)
 	if (bs->client < 0 || bs->client >= MAX_CLIENTS || BotIsDead(bs)) return;
 	trap_BotGetWeaponInfo(bs->ws, bs->cur_ps.weapon, &wi);
 	ARS_GunInfo(bs, &wi); /* the speed and reach of what the mod's gun in hand fires (ai_ars_gun.c) */
-	if (!(wi.proj.damagetype & DAMAGETYPE_RADIAL) || wi.proj.gravity || wi.speed <= 0) return;
+	/* A gun of the mod whose row has a reach is guarded whatever stock gun the brain takes it for (a key's stock gun
+	 * may be a shotgun); what it fires flies at the row's speed, or lands at once. */
+	reach = ARS_GunReach(bs, bs->cur_ps.weapon);
+	speed = ARS_GunSpeed(bs, bs->cur_ps.weapon);
+	if (speed <= 0 && !reach) speed = wi.speed;
+	if (!reach && (!(wi.proj.damagetype & DAMAGETYPE_RADIAL) || wi.proj.gravity || wi.speed <= 0)) return;
 
 	step = LibVarValue("ars_fireguard_step", "0.1");
 	AngleVectors(bi->viewangles, forward, right, NULL);
@@ -65,15 +71,15 @@ void ARS_FireGuard(bot_state_t *bs, bot_input_t *bi)
 	/* what the bot runs toward the blast while the projectile flies */
 	close = DotProduct(bs->cur_ps.velocity, forward);
 	if (close < 0) close = 0;
-	eff = d - close * (d / wi.speed);
+	eff = speed > 0 ? d - close * (d / speed) : d;
 	radius = LibVarValue("ars_fireguard_radius", "100");
 	if (radius <= 0) radius = wi.proj.radius;
 	/* The distance kept was tuned on Quake 2's rocket, whose burst reaches 120. A wider burst keeps more, by the
 	 * square of the reach: the mod's Quake 1 rocket reaches 160 and shoves far harder. Bench server, 48 matches,
 	 * every bot on that rocket, own-rocket deaths / rocket kills at 133 kept (in proportion): 154 / 2126,
 	 * at 173: 78 / 1928, at 213: 43 / 1693; Quake 2's rocket at 100: 58 / 1515. The square gives 178. */
-	else if (ARS_GunReach(bs, bs->cur_ps.weapon) > 0) {
-		float wider = ARS_GunReach(bs, bs->cur_ps.weapon) / 120.0f;
+	else if (reach > 0) {
+		float wider = reach / 120.0f;
 
 		radius *= wider * wider;
 	}
