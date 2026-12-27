@@ -2263,6 +2263,9 @@ const char *IG_PlanStatus(int c)
 
 /* ---------------------------------------------------------------- guard */
 
+int ARS_MoveGuardOn(void);	/* ARS: ai_ars_move.c */
+int ARS_MoveUnsafe(bot_state_t *bs, const igpm_t *pm, int end);
+
 /* Does holding this input for GUARD_THINKS end in lava, slime or a pit?
  * The body as it is now, the bot's own hook included. */
 #define GUARD_THINKS	5
@@ -2283,9 +2286,11 @@ static int IGX_Unsafe(igx_t *x, const vec3_t dir, float speed, int jump, int cro
 		for (half = 0; half < 2; half++)
 			IG_Pmove(&pm, fm, sm, jump && t == 0 ? 400 : crouch ? -400 : 0, pitch, yaw, 50);
 		if (pm.everhit & (CONTENTS_LAVA | CONTENTS_SLIME)) return 1;
+		if (ARS_MoveUnsafe(x->bs, &pm, 0)) return 1;	/* ARS: into something the weapons mod left in the map (ars_moveguard, off) */
 		if (pm.pad || pm.teleport) return 0;
 	}
-	return IGX_EndUnsafe(x, &pm);
+	if (IGX_EndUnsafe(x, &pm)) return 1;
+	return ARS_MoveUnsafe(x->bs, &pm, 1);	/* ARS: or a fall that hurts badly (ars_moveguard, off) */
 }
 
 /* Every think, after the AI has made its input (be_interface_q2.c): an input
@@ -2379,7 +2384,7 @@ void IG_PlanGuard(bot_state_t *bs, bot_input_t *bi)
 	int c = bs->client, jump, crouch;
 	float pitch;
 
-	if (!IG_PlanOn() || c < 0 || c >= MAX_CLIENTS || BotIsDead(bs)) return;
+	if (!(IG_PlanOn() || ARS_MoveGuardOn()) || c < 0 || c >= MAX_CLIENTS || BotIsDead(bs)) return;	/* ARS: the guard alone, without the planner (ars_moveguard, off) */
 	if (!LibVarValue("ig_planguard", "1")) return;	/* testing: the guard off */
 	if (FloatTime() - igp_state[c].steered < 0.001f) return;	/* the planner's own, already flown */
 	/* the route's own move follows the navigation file, which keeps off lava;
@@ -2401,7 +2406,7 @@ void IG_PlanGuard(bot_state_t *bs, bot_input_t *bi)
 	if (!IGX_Unsafe(&x, bi->dir, bi->speed, jump, crouch, bi->viewangles[YAW], pitch)) return;
 	if (jump && !IGX_Unsafe(&x, bi->dir, bi->speed, 0, crouch, bi->viewangles[YAW], pitch)) {
 		bi->actionflags &= ~(ACTION_JUMP | ACTION_DELAYEDJUMP);
-		BotAI_Print(PRT_MESSAGE, "ig: guard %d nojump node %s\n", c, igp_node[c]);
+		if (IG_PlanOn() || LibVarValue("ars_movelog", "0")) BotAI_Print(PRT_MESSAGE, "ig: guard %d nojump node %s\n", c, igp_node[c]);
 		return;
 	}
 	{
@@ -2417,7 +2422,7 @@ void IG_PlanGuard(bot_state_t *bs, bot_input_t *bi)
 			if (!IGX_Unsafe(&x, back, bi->speed, 0, crouch, bi->viewangles[YAW], pitch)) {
 				VectorCopy(back, bi->dir);
 				bi->actionflags &= ~(ACTION_JUMP | ACTION_DELAYEDJUMP);
-				BotAI_Print(PRT_MESSAGE, "ig: guard %d turn%d node %s\n", c, (int)fabs(turns[i]), igp_node[c]);
+				if (IG_PlanOn() || LibVarValue("ars_movelog", "0")) BotAI_Print(PRT_MESSAGE, "ig: guard %d turn%d node %s\n", c, (int)fabs(turns[i]), igp_node[c]);
 				return;
 			}
 		}
@@ -2425,9 +2430,9 @@ void IG_PlanGuard(bot_state_t *bs, bot_input_t *bi)
 	if (!IGX_Unsafe(&x, zero, 0, 0, crouch, bi->viewangles[YAW], pitch)) {
 		bi->speed = 0;
 		bi->actionflags &= ~(ACTION_JUMP | ACTION_DELAYEDJUMP);
-		BotAI_Print(PRT_MESSAGE, "ig: guard %d stop node %s\n", c, igp_node[c]);
+		if (IG_PlanOn() || LibVarValue("ars_movelog", "0")) BotAI_Print(PRT_MESSAGE, "ig: guard %d stop node %s\n", c, igp_node[c]);
 	} else {
-		BotAI_Print(PRT_MESSAGE, "ig: guard %d none node %s\n", c, igp_node[c]);
+		if (IG_PlanOn() || LibVarValue("ars_movelog", "0")) BotAI_Print(PRT_MESSAGE, "ig: guard %d none node %s\n", c, igp_node[c]);
 	}
 }
 
