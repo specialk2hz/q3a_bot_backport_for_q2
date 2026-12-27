@@ -48,6 +48,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "inv.h"				//indexes into the inventory
 #include "syn.h"				//synonyms
 #include "match.h"				//string matching types and vars
+void ARS_GunInfo(bot_state_t *bs, weaponinfo_t *wi); /* ARS: ai_ars_gun.c */
 
 /* Voice-chat VOICECHAT_* constants come from ai_q2_compat.h instead of
  * MISSIONPACK's ui/menudef.h (outside this repo; Q2 has no voice chat). */
@@ -3303,6 +3304,7 @@ void BotAimAtEnemy(bot_state_t *bs) {
 
 	//get the weapon information
 	trap_BotGetWeaponInfo(bs->ws, bs->weaponnum, &wi);
+	ARS_GunInfo(bs, &wi); /* ARS: what the mod's gun in hand fires (ai_ars_gun.c, ars_guninfo, off) */
 	//get the weapon specific aim accuracy and or aim skill
 	if (wi.number == WP_MACHINEGUN) {
 		aim_accuracy = trap_Characteristic_BFloat(bs->character, CHARACTERISTIC_AIM_ACCURACY_MACHINEGUN, 0, 1);
@@ -3624,6 +3626,7 @@ void BotCheckAttack(bot_state_t *bs) {
 
 	//get the weapon info
 	trap_BotGetWeaponInfo(bs->ws, bs->weaponnum, &wi);
+	ARS_GunInfo(bs, &wi); /* ARS: what the mod's gun in hand fires (ai_ars_gun.c, ars_guninfo, off) */
 	//get the start point shooting from
 	VectorCopy(bs->origin, start);
 	start[2] += bs->cur_ps.viewheight;

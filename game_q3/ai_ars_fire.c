@@ -32,6 +32,9 @@ of the License, or (at your option) any later version.
 #include "ai_dmnet.h"
 #include "ai_ig.h"
 
+void ARS_GunInfo(bot_state_t *bs, weaponinfo_t *wi); /* ai_ars_gun.c */
+float ARS_GunReach(bot_state_t *bs, int weapon);
+
 void ARS_FireGuard(bot_state_t *bs, bot_input_t *bi)
 {
 	weaponinfo_t wi;
@@ -46,6 +49,7 @@ void ARS_FireGuard(bot_state_t *bs, bot_input_t *bi)
 	if (!guard && !log) return;
 	if (bs->client < 0 || bs->client >= MAX_CLIENTS || BotIsDead(bs)) return;
 	trap_BotGetWeaponInfo(bs->ws, bs->cur_ps.weapon, &wi);
+	ARS_GunInfo(bs, &wi); /* the speed and reach of what the mod's gun in hand fires (ai_ars_gun.c) */
 	if (!(wi.proj.damagetype & DAMAGETYPE_RADIAL) || wi.proj.gravity || wi.speed <= 0) return;
 
 	step = LibVarValue("ars_fireguard_step", "0.1");
@@ -64,6 +68,8 @@ void ARS_FireGuard(bot_state_t *bs, bot_input_t *bi)
 	eff = d - close * (d / wi.speed);
 	radius = LibVarValue("ars_fireguard_radius", "100");
 	if (radius <= 0) radius = wi.proj.radius;
+	/* the distance kept was tuned on Quake 2's rocket, whose burst reaches 120: a wider burst keeps more */
+	else if (ARS_GunReach(bs, bs->cur_ps.weapon) > 0) radius *= ARS_GunReach(bs, bs->cur_ps.weapon) / 120.0f;
 	hold = tr.fraction < 1 && eff < radius;
 	if (log)
 		BotAI_Print(PRT_MESSAGE, "arsfire %d %.1f weapon %d d %.0f eff %.0f ent %d hold %d\n", bs->client, FloatTime(),
