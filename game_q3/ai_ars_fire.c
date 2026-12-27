@@ -68,8 +68,15 @@ void ARS_FireGuard(bot_state_t *bs, bot_input_t *bi)
 	eff = d - close * (d / wi.speed);
 	radius = LibVarValue("ars_fireguard_radius", "100");
 	if (radius <= 0) radius = wi.proj.radius;
-	/* the distance kept was tuned on Quake 2's rocket, whose burst reaches 120: a wider burst keeps more */
-	else if (ARS_GunReach(bs, bs->cur_ps.weapon) > 0) radius *= ARS_GunReach(bs, bs->cur_ps.weapon) / 120.0f;
+	/* The distance kept was tuned on Quake 2's rocket, whose burst reaches 120. A wider burst keeps more, by the
+	 * square of the reach: the mod's Quake 1 rocket reaches 160 and shoves far harder. Bench server, 48 matches,
+	 * every bot on that rocket, own-rocket deaths / rocket kills at 133 kept (in proportion): 154 / 2126,
+	 * at 173: 78 / 1928, at 213: 43 / 1693; Quake 2's rocket at 100: 58 / 1515. The square gives 178. */
+	else if (ARS_GunReach(bs, bs->cur_ps.weapon) > 0) {
+		float wider = ARS_GunReach(bs, bs->cur_ps.weapon) / 120.0f;
+
+		radius *= wider * wider;
+	}
 	hold = tr.fraction < 1 && eff < radius;
 	if (log)
 		BotAI_Print(PRT_MESSAGE, "arsfire %d %.1f weapon %d d %.0f eff %.0f ent %d hold %d\n", bs->client, FloatTime(),
