@@ -591,6 +591,7 @@ BOTLIB_OBJS_ = \
 	game_q3/ai_ig_plan.o \
 	game_q3/ai_ig_arm.o \
 	game_q3/ai_ars_fire.o \
+	game_q3/ai_ars_avoid.o \
 	game_q3/ai_ars_gun.o \
 	game_q3/ai_ig_mem.o \
 	game_q3/ai_ig_carrier.o \

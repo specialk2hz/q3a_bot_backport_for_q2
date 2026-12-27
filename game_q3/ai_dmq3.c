@@ -49,6 +49,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "syn.h"				//synonyms
 #include "match.h"				//string matching types and vars
 void ARS_GunInfo(bot_state_t *bs, weaponinfo_t *wi); /* ARS: ai_ars_gun.c */
+void ARS_AvoidSpots(bot_state_t *bs); /* ARS: ai_ars_avoid.c */
 
 /* Voice-chat VOICECHAT_* constants come from ai_q2_compat.h instead of
  * MISSIONPACK's ui/menudef.h (outside this repo; Q2 has no voice chat). */
@@ -5058,6 +5059,7 @@ void BotCheckSnapshot(bot_state_t *bs) {
 
 	//remove all avoid spots
 	trap_BotAddAvoidSpot(bs->ms, vec3_origin, 0, AVOID_CLEAR);
+	ARS_AvoidSpots(bs); /* ARS: what the mod's guns left in the map (ai_ars_avoid.c, ars_avoid, off) */
 	//reset kamikaze body
 	bs->kamikazebody = 0;
 	//reset number of proxmines
