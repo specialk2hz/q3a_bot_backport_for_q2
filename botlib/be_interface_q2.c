@@ -2269,6 +2269,10 @@ static int Q2BotUpdateEntity(int ent, q2_bot_updateentity_t *bue)
     if (bue->effects & 0x00008000) state.powerups |= (1 << Q3PW_QUAD);
     if (bue->effects & Q2_EF_FLAG1_CARRIER) state.powerups |= (1 << Q3PW_REDFLAG);
     if (bue->effects & Q2_EF_FLAG2_CARRIER) state.powerups |= (1 << Q3PW_BLUEFLAG);
+    /* ARS: the weapons mod marks a player who is invisible just now (its
+     * Ghost rune) with EF_ROTATE, 0x1, which no player otherwise has: Q3's
+     * PW_INVIS, 4, read by EntityIsInvisible. Only the mod's game sets it. */
+    if (ent >= 1 && ent <= q2_maxclients && (bue->effects & 0x1)) state.powerups |= (1 << 4);
     /* #12 — Animation state: Q2 uses frame directly, no legs/torso split.
      * Set both to the entity frame for basic animation awareness. */
     state.legsAnim  = bue->frame;
