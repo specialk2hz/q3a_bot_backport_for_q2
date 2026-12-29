@@ -199,22 +199,77 @@ January 29, 2023
 ## Changes in this fork
 
 This is [specialk2hz/q3a_bot_backport_for_q2](https://github.com/specialk2hz/q3a_bot_backport_for_q2), branch
-`instagib`, the bot brain of the [specialk2hz/colosseum](https://github.com/specialk2hz/colosseum) instagib fork.
+`arsenal`, the bot brain of the [specialk2hz/colosseum](https://github.com/specialk2hz/colosseum) fork (its `instagib` work, plus the weapons mod below).
 **Every change is behind a libvar that defaults to off, which is the original behaviour**; the game sets them
-from its `ig_*` cvars (see that repo's README and `IG-SPECS.md`). New code lives in `botlib/be_ig_hook.c` and
-`game_q3/ai_ig_*.c`; original files only get one-line hooks marked `/* IG: */`.
+from its `ig_*` cvars (`ig_botctf` and `ig_botlibvars` carry the ones that have no cvar of their own). That
+repo's README lists the switches and its `IG-SPECS.md` has each change's number, reason and measured result.
+New code lives in `botlib/be_ig_*.c` and `game_q3/ai_ig_*.c`; original files only get one-line hooks marked
+`/* IG: */`.
 
 What the bots learned, much of it modelled on recordings of a human player:
 
-- **The offhand grapple** (Quake II OSP hook) on climb routes (`bspc -grapplereach`), with a watchdog against
-  hanging, a landing check, and a give-up when a hook stops making progress.
-- **Slingshots** (`ai_ig_sling.c`): jump, flick the view onto the floor or a far wall ahead, hook, let go
-  quickly, hop, chain round corners; hops off the floor while pulled; a stairwell variant; hook into a jump
-  pad and let go before it; a short pull toward the landing at the end of a pad's arc.
-- **Combat hooks**: mid-fight, a reposition after a kill or two misses, and a lava escape nearly straight up.
-- **Hook affinity**: character trait 49 (`CHARACTERISTIC_IG_HOOK`); `bots/default_c.c` sets 9, meaning "work
-  it out from JUMPER and AGGRESSION". Grapple masters chain and hook a lot, runners mostly run.
-- **Purposeful roaming** (`ai_ig_roam.c`): with nothing to pick up, hunt the last place an enemy was seen or
-  heard, or take high ground, instead of a random area. Item goals are never touched.
+**Movement**
+
+- **The movement planner** (`ai_ig_plan.c`, libvar `ig_plan`). Each think a bot tries a few moves about a
+  second ahead and picks among the best, weighted by its character: run, strafe-hop, slingshot to one of
+  several anchors, climb, let go, hold. It replaced the trick-by-trick controllers this fork started with
+  (slingshots, chains, pull hop, stairwell hook, strafe controller), which are removed. Without a hook it
+  still plans runs and strafe-jump chains.
+- **Quake II's own movement as the simulator** (`ai_ig_pmove.c`, a port of Q2PRO's pmove; `ai_ig_pred.c`
+  checks it against real movement): the stock predictor was 40 units off after half a second, this one under
+  1. It knows the hook's flight and pull (OSP's and LMCTF's), ducking, water, ladders, jump pads.
+- **The offhand grapple** (`botlib/be_ig_hook.c`): climb routes from `bspc -grapplereach`, fired on the run,
+  hooked at the door frame, landed in the middle and let go over the ledge; a watchdog against hanging and a
+  give-up when a hook stops making progress. Slingshots as often as the bot's hook affinity (character trait
+  49, `CHARACTERISTIC_IG_HOOK`; `bots/default_c.c` works it out from JUMPER and AGGRESSION).
+- **What is left of `ai_ig_sling.c`**: the hook into a jump pad and at the end of its arc, the fight hook and
+  the reposition after a kill or two misses, the lava escape, the walkway corridor near lava.
+- **Strafe jumping** with a skill per bot, chains that plan ahead and hop every landing.
+- **Water, drops and ladders** for the modes that have them: swimming and hooks through water, hooks up
+  ladder shafts, the grapple down a drop, fall damage priced at Quake II's values.
+- **Small fixes**: round an open rotating door (`ai_ig_door.c`), no circling on
+  item pads, off a pad that bounces forever, the standstill watch (`ai_ig_still.c`).
+
+**Map knowledge, read at map load** (`botlib/be_ig_jump.c`, `be_ig_roamgoal.c`, `ai_ig_highground.c`; libvars
+under the game's `ig_botnav`)
+
+- Gap jumps priced at their flight, with the missing ones added; momentum jumps that only clear with speed.
+- Routes through jump pads that throw straight up; lift shafts as a drop down and a hook back up.
+- Fair roam goals (floor spots by size, no water) and high ground for idle bots.
 - **bspc**: `-q2aircontrol` (Quake II air control in jump arcs) and `-q2pads` (routes for jump pads sunk
   into the floor).
+
+**Capture the Flag** (a tested set of switches, kept in the server repo's `groups/ctf.cfg`)
+
+- **Arming up** (`ai_ig_arm.c`): a bot arms before any task and fights only when armed; re-arms within a
+  reach limit; the railgun trip from its base; red armour and stacking in its own half (`ai_ig_ra.c`).
+- **Roles** (`ai_ig_roles.c`): defender, midfielder, attackers by team share, one flag runner a team; a
+  human's role is read from where they play or picked in a menu, and the bots fill the rest.
+- **The carrier** (`ai_ig_carrier.c`, `ai_ig_route.c`): the capture dash, the hold in a standoff, the way
+  home chosen by the situation among the ways across the middle, no detour that leads away from home.
+- **Defense** (`ai_ig_guard.c`, `ai_ig_fclock.c`, `ai_ig_fcchase.c`): guard spots that see the stand and
+  the ways in, pre-fire at the stand, a lock on the enemy carrier as far as the middle, the chase at its
+  speed, two interceptors on its route home, returning our flag.
+- **Team play**: escorts for our carrier, carrier call-outs in team chat (`ai_ig_callout.c`), quad runs
+  alone or as a group (`ai_ig_quad.c`).
+- **Memory and status**: what each bot needs, has seen and has chosen this life (`ai_ig_mem.c`); what it is
+  doing, sent to the game for the chase view and the team panel (`ai_ig_status.c`).
+
+Tried and removed, with their numbers kept in `IG-SPECS.md`: purposeful roaming, the revenge grudge, recorded
+routes, measured link times, a fight planner.
+
+### Branch `arsenal`: the weapons mod's bots
+
+The game side of the Arsenal weapons mod is Colosseum's branch `arsenal` (`docs/arsenal.md` there). This branch
+was cut at IG-85 and adds what its bots need from the brain, in files of their own (`game_q3/ai_ars_*.c`),
+each behind a libvar that is off unless the mod is on:
+
+| Libvar | File | What it does |
+|---|---|---|
+| `ars_fireguard` | `ai_ars_fire.c` | The own-blast guard: a bot holds a shot that would burst within reach of itself (48 matches: own-rocket deaths 198 -> 57, rocket kills level) |
+| `ars_guninfo` | `ai_ars_gun.c` | The speed and blast reach of the mod's gun in hand, told by the game, for aiming and for the guard; a fighting distance per gun |
+| `ars_avoid` | `ai_ars_avoid.c` | The hazards the mod's guns leave in a map, on the brain's list of places to keep out of |
+| `ars_moveguard` (`ars_movefall`, `ars_movelog`) | `ai_ars_move.c` | The planner's fight guard run alone: a dodge is played half a second ahead and changed when it ends in lava, a pit, a hazard or a badly hurting fall (q2dm3 lava deaths 117 -> 36) |
+
+The brain still picks among the stock guns: the game tells it the stock gun of each key and puts the mod's gun
+in the bot's hand.
