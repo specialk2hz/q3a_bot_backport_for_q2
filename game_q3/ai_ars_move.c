@@ -34,6 +34,19 @@ of the License, or (at your option) any later version.
 
 #define ARS_SLOT_AVOID 182
 #define ARS_AVOID_MAX 4
+#define ARS_SLOT_DRY 220	/* 1 = this bot must not get wet (the mod's Conductor rune goes off on a holder in water) */
+
+static int ARS_KeepDry(bot_state_t *bs)
+{
+	return LibVarValue("ars_moveguard", "0") != 0 && bs->inventory[ARS_SLOT_DRY] > 0;
+}
+
+/* ai_dmq3.c BotMapScripts, which every node calls right after it sets the travel flags: a bot that must not
+ * get wet routes around water. The game clears the slot once the bot is wet, so it can swim out. */
+void ARS_TravelFlags(bot_state_t *bs)
+{
+	if (ARS_KeepDry(bs)) bs->tfl &= ~(TFL_SWIM | TFL_WATER | TFL_WATERJUMP);
+}
 
 int ARS_MoveGuardOn(void)
 {
@@ -54,6 +67,7 @@ int ARS_MoveUnsafe(bot_state_t *bs, const igpm_t *pm, int end)
 		if (pm->falldmg <= 0) return 0;
 		return pm->falldmg >= most || pm->falldmg >= bs->inventory[INVENTORY_HEALTH];
 	}
+	if (pm->waterlevel > 0 && ARS_KeepDry(bs)) return 1;
 	n = bs->inventory[ARS_SLOT_AVOID];
 	if (n > ARS_AVOID_MAX) n = ARS_AVOID_MAX;
 	for (i = 0; i < n; i++) {

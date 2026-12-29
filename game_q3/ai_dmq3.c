@@ -3684,6 +3684,9 @@ void BotMapScripts(bot_state_t *bs) {
 	float aim_accuracy;
 	aas_entityinfo_t entinfo;
 	vec3_t dir;
+	extern void ARS_TravelFlags(bot_state_t *bs);
+
+	ARS_TravelFlags(bs);	/* ARS: a bot that must not get wet routes around water (ai_ars_move.c, ars_moveguard, off) */
 
 	trap_GetServerinfo(info, sizeof(info));
 
